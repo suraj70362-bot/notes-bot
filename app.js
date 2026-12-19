@@ -2,8 +2,33 @@
   'use strict';
 
   var STORAGE_KEY = 'notes_bot_state_v1';
+  var GEMINI_KEY_STORAGE = 'notes_bot_gemini_key_v1';
+  var DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+  var MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
   var MAX_CHAT_HISTORY = 60;
   var CATEGORIES = ['General', 'Personal', 'Work', 'Study', 'Shopping', 'Ideas'];
+  var PRESET_CONFIG = {
+    'crystal-bullets': {
+      label: 'Crystal Bullets',
+      instruction:
+        'Organize the content into crystal-clear structured notes with a concise Summary line, clean Key Points bullets (• ), Key Takeaways (• ), and Action Items (- [ ] ) where applicable.'
+    },
+    'quick-summary': {
+      label: 'Quick Summary',
+      instruction:
+        'Create a crisp Quick Summary (2-3 sentences) followed by the top 3 to 6 concise Key Takeaways as bullet points (• ).'
+    },
+    'exam-qa': {
+      label: 'Exam Q&A / Key Points',
+      instruction:
+        'Extract essential Exam Key Concepts & Definitions (• ) and create concise Exam Q&A revision pairs (• Q: ... / A: ...) covering the most testable facts.'
+    },
+    'detailed-study': {
+      label: 'Detailed Study Notes',
+      instruction:
+        'Generate comprehensive Detailed Study Notes with clear section headings (Overview:, Core Concepts:, Examples & Details:, Key Takeaways:, Action Items:) and crisp indented-style bullet points (• ).'
+    }
+  };
 
   var memoryFallbackStorage = {};
 
@@ -29,6 +54,36 @@
       return false;
     }
     return false;
+  }
+
+  function safeStorageRemove(key) {
+    delete memoryFallbackStorage[key];
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.removeItem(key);
+        return true;
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
+
+  function getStoredGeminiKey() {
+    var val = safeStorageGet(GEMINI_KEY_STORAGE);
+    return val ? String(val).trim() : '';
+  }
+
+  function setStoredGeminiKey(key) {
+    var trimmed = String(key || '').trim();
+    if (!trimmed) {
+      return safeStorageRemove(GEMINI_KEY_STORAGE);
+    }
+    return safeStorageSet(GEMINI_KEY_STORAGE, trimmed);
+  }
+
+  function clearStoredGeminiKey() {
+    return safeStorageRemove(GEMINI_KEY_STORAGE);
   }
 
   function getSampleNotes() {
@@ -195,9 +250,13 @@
     return title || 'Untitled Note';
   }
 
+  function stripMarkdownBold(str) {
+    return String(str || '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1');
+  }
+
   function cleanFillerPrefix(segment) {
-    var s = segment.trim();
-    s = s.replace(/^(\d+[.)]|\(\d+\)|[-•*]+|\[\s*[xX ]?\s*\])\s*/, '').trim();
+    var s = stripMarkdownBold(segment).trim();
+    s = s.replace(/^(\d+[.)]|\(\d+\)|[-•*+]+|\[\s*[xX ]?\s*\])\s*/, '').trim();
     var fillerRe = /^(basically|actually|so|well|uh+|umm+|like|also|then|and then|don't forget to|do not forget to|remember to|please|toh|phir|aur|matlab|yaani|यानी|मतलब|फिर|और|तो)\b[\s,:-]*/i;
     for (var i = 0; i < 3; i++) {
       var next = s.replace(fillerRe, '').trim();
@@ -221,18 +280,20 @@
     return str;
   }
 
-  function structureRoughText(rawText) {
+  function structureRoughText(rawText, options) {
+    var opts = options || {};
+    var preset = opts.preset && PRESET_CONFIG[opts.preset] ? opts.preset : 'crystal-bullets';
     var normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
     var tags = extractTags(normalized);
     var withoutTags = normalized.replace(/#[\p{L}\p{M}\p{N}_-]+/gu, '').replace(/[ \t]+/g, ' ').trim();
 
-    var explicitTitle = '';
+    var explicitTitle = opts.titleHint ? String(opts.titleHint).trim() : '';
     var lines = withoutTags.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
 
-    if (lines.length >= 2 && lines[0].length <= 58 && /[:\-]$/.test(lines[0])) {
+    if (!explicitTitle && lines.length >= 2 && lines[0].length <= 58 && /[:\-]$/.test(lines[0])) {
       explicitTitle = lines[0].replace(/[:\-]+$/, '').trim();
       lines = lines.slice(1);
-    } else if (lines.length === 1) {
+    } else if (!explicitTitle && lines.length === 1) {
       var colonHeader = lines[0].match(/^([^:।.\n]{3,42}):\s+(.{16,})$/);
       if (colonHeader && !/^\d{1,2}$/.test(colonHeader[1].trim())) {
         explicitTitle = colonHeader[1].trim();
@@ -322,29 +383,87 @@
     }
 
     var formattedLines = [];
-    if (keyPoints.length > 0 && actionItems.length > 0) {
-      formattedLines.push('Key Points:');
-      for (var kp = 0; kp < keyPoints.length; kp++) {
-        formattedLines.push('• ' + keyPoints[kp]);
+    if (preset === 'quick-summary') {
+      var allPoints = keyPoints.concat(actionItems);
+      var topSummary = allPoints.slice(0, 2).join('; ');
+      if (topSummary) {
+        formattedLines.push('Quick Summary:');
+        formattedLines.push('• ' + topSummary);
       }
-      formattedLines.push('');
-      formattedLines.push('Action Items:');
-      for (var ai = 0; ai < actionItems.length; ai++) {
-        formattedLines.push('- [ ] ' + actionItems[ai]);
+      if (allPoints.length > 2) {
+        formattedLines.push('');
+        formattedLines.push('Key Takeaways:');
+        for (var qs = 0; qs < Math.min(allPoints.length, 5); qs++) {
+          formattedLines.push('• ' + allPoints[qs]);
+        }
       }
-    } else if (actionItems.length > 0) {
-      for (var a = 0; a < actionItems.length; a++) {
-        formattedLines.push('- [ ] ' + actionItems[a]);
+    } else if (preset === 'exam-qa') {
+      if (keyPoints.length > 0) {
+        formattedLines.push('Key Concepts:');
+        for (var ec = 0; ec < keyPoints.length; ec++) {
+          formattedLines.push('• ' + keyPoints[ec]);
+        }
+      }
+      var qaSource = keyPoints.length ? keyPoints : actionItems;
+      if (qaSource.length > 0) {
+        if (formattedLines.length) formattedLines.push('');
+        formattedLines.push('Quick Revision Prompts:');
+        for (var eq = 0; eq < Math.min(qaSource.length, 5); eq++) {
+          formattedLines.push('• Review: ' + qaSource[eq]);
+        }
+      }
+      if (actionItems.length > 0) {
+        formattedLines.push('');
+        formattedLines.push('Action Items:');
+        for (var eai = 0; eai < actionItems.length; eai++) {
+          formattedLines.push('- [ ] ' + actionItems[eai]);
+        }
+      }
+    } else if (preset === 'detailed-study') {
+      var lead = (keyPoints[0] || actionItems[0] || '').trim();
+      if (lead) {
+        formattedLines.push('Overview:');
+        formattedLines.push('• ' + lead);
+        formattedLines.push('');
+      }
+      if (keyPoints.length > 0) {
+        formattedLines.push('Core Study Points:');
+        for (var ds = 0; ds < keyPoints.length; ds++) {
+          formattedLines.push('• ' + keyPoints[ds]);
+        }
+      }
+      if (actionItems.length > 0) {
+        if (formattedLines.length) formattedLines.push('');
+        formattedLines.push('Action Items:');
+        for (var dai = 0; dai < actionItems.length; dai++) {
+          formattedLines.push('- [ ] ' + actionItems[dai]);
+        }
       }
     } else {
-      for (var p = 0; p < keyPoints.length; p++) {
-        formattedLines.push('• ' + keyPoints[p]);
+      if (keyPoints.length > 0 && actionItems.length > 0) {
+        formattedLines.push('Key Points:');
+        for (var kp = 0; kp < keyPoints.length; kp++) {
+          formattedLines.push('• ' + keyPoints[kp]);
+        }
+        formattedLines.push('');
+        formattedLines.push('Action Items:');
+        for (var ai = 0; ai < actionItems.length; ai++) {
+          formattedLines.push('- [ ] ' + actionItems[ai]);
+        }
+      } else if (actionItems.length > 0) {
+        for (var a = 0; a < actionItems.length; a++) {
+          formattedLines.push('- [ ] ' + actionItems[a]);
+        }
+      } else {
+        for (var p = 0; p < keyPoints.length; p++) {
+          formattedLines.push('• ' + keyPoints[p]);
+        }
       }
     }
 
     var body = formattedLines.join('\n').trim();
     var title = explicitTitle || generateTitleFromText(keyPoints[0] || actionItems[0] || withoutTags);
-    var category = inferCategory(normalized);
+    var category = inferCategory(normalized, opts.category);
 
     return {
       title: title,
@@ -602,6 +721,365 @@
     return clean.slice(0, 48) || 'notes-export';
   }
 
+  function formatFileSize(bytes) {
+    var n = Number(bytes) || 0;
+    if (n < 1024) return n + ' B';
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    return (n / (1024 * 1024)).toFixed(2).replace(/0$/, '').replace(/\.0$/, '') + ' MB';
+  }
+
+  function getFileExtension(filename) {
+    var m = String(filename || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+    return m ? m[1] : '';
+  }
+
+  function validateUploadFile(file) {
+    if (!file || !file.name) {
+      return { ok: false, reason: 'No file selected.' };
+    }
+    if (typeof file.size === 'number' && file.size > MAX_UPLOAD_BYTES) {
+      return {
+        ok: false,
+        reason: 'File is too large (' + formatFileSize(file.size) + '). Maximum supported size is 10 MB.'
+      };
+    }
+    var ext = getFileExtension(file.name);
+    var mime = String(file.type || '').toLowerCase();
+    var textExts = ['txt', 'md', 'markdown', 'csv', 'json', 'html', 'htm', 'log', 'xml', 'yaml', 'yml'];
+
+    if (ext === 'pdf' || mime === 'application/pdf') {
+      return {
+        ok: true,
+        kind: 'pdf',
+        ext: 'pdf',
+        badge: 'PDF',
+        sizeLabel: formatFileSize(file.size)
+      };
+    }
+    if (
+      textExts.indexOf(ext) !== -1 ||
+      mime.indexOf('text/') === 0 ||
+      mime === 'application/json' ||
+      mime === 'application/csv' ||
+      mime === 'application/xml'
+    ) {
+      var badge = (ext || 'txt').toUpperCase().slice(0, 4);
+      return {
+        ok: true,
+        kind: 'text',
+        ext: ext || 'txt',
+        badge: badge,
+        sizeLabel: formatFileSize(file.size)
+      };
+    }
+    return {
+      ok: false,
+      reason: 'Unsupported file type "' + (ext ? '.' + ext : mime || 'binary') + '". Please upload .pdf, .txt, .md, .csv, .json, or .html.'
+    };
+  }
+
+  function makeSourceTags(filename, ext) {
+    var base = String(filename || 'file')
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-')
+      .replace(/^-+|-+$/g, '')
+      .toLowerCase()
+      .slice(0, 32);
+    var tags = [];
+    if (ext) tags.push(ext.toLowerCase());
+    if (base) tags.push(base + (ext ? '-' + ext.toLowerCase() : ''));
+    return tags;
+  }
+
+  function preprocessTextFileContent(rawText, ext) {
+    var text = String(rawText || '').replace(/\r\n/g, '\n');
+    if (ext === 'html' || ext === 'htm') {
+      text = text
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<\/(p|div|li|tr|h[1-6]|section|article)>/gi, '\n')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&amp;/gi, '&')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'");
+    } else if (ext === 'json') {
+      try {
+        var parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) {
+          text = parsed
+            .map(function (item) {
+              return typeof item === 'string' ? item : JSON.stringify(item);
+            })
+            .join('\n');
+        } else if (parsed && typeof parsed === 'object') {
+          text = Object.keys(parsed)
+            .map(function (k) {
+              var val = parsed[k];
+              return k + ': ' + (typeof val === 'string' ? val : JSON.stringify(val));
+            })
+            .join('\n');
+        }
+      } catch (e) {
+        // Keep raw text if invalid JSON
+      }
+    } else if (ext === 'csv') {
+      var rows = text.split('\n').map(function (r) { return r.trim(); }).filter(Boolean);
+      if (rows.length >= 2) {
+        var headers = rows[0].split(',').map(function (h) { return h.trim().replace(/^"|"$/g, ''); });
+        text = rows
+          .slice(1)
+          .map(function (row) {
+            var cols = row.split(',').map(function (c) { return c.trim().replace(/^"|"$/g, ''); });
+            return cols
+              .map(function (val, idx) {
+                return headers[idx] ? headers[idx] + ': ' + val : val;
+              })
+              .filter(Boolean)
+              .join(' | ');
+          })
+          .join('\n');
+      }
+    }
+    return text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  function buildGeminiEndpoint(model) {
+    var cleanModel = String(model || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+    return 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(cleanModel) + ':generateContent';
+  }
+
+  function buildGeminiPromptInstruction(options) {
+    var opts = options || {};
+    var presetKey = opts.preset && PRESET_CONFIG[opts.preset] ? opts.preset : 'crystal-bullets';
+    var presetInfo = PRESET_CONFIG[presetKey];
+    var lang = opts.outputLanguage && opts.outputLanguage !== 'auto' ? opts.outputLanguage : '';
+
+    var lines = [
+      'You are Notes Bot, a crystal-clear note-taking assistant.',
+      'Style Preset: ' + presetInfo.label + '.',
+      presetInfo.instruction,
+      lang
+        ? 'Write the entire note (title and body) in ' + lang + '.'
+        : 'Match the primary language of the user input or document (English, Hindi in Devanagari, or Hinglish).',
+      'Formatting rules for the "body" string:',
+      '- Use clean section headings ending with a colon, e.g. Summary:, Key Points:, Key Takeaways:, Action Items:, or Exam Q&A:.',
+      '- Use "• " for bullet points and "- [ ] " for actionable tasks/to-dos.',
+      '- Keep bullets concise, factual, easy to scan on mobile, and free of noisy **bold** markdown wrappers.',
+      'Return ONLY valid JSON with this exact shape:',
+      '{ "title": "Short descriptive title", "category": "General|Personal|Work|Study|Shopping|Ideas", "tags": ["tag1", "tag2"], "body": "Formatted sections and bullets" }'
+    ];
+    if (opts.sourceFilename) {
+      lines.push('Source file name: ' + opts.sourceFilename);
+    }
+    if (opts.userInstruction) {
+      lines.push('Additional user request: ' + opts.userInstruction);
+    }
+    return lines.join('\n');
+  }
+
+  function buildGeminiRequestBody(options) {
+    var opts = options || {};
+    var instruction = buildGeminiPromptInstruction(opts);
+    var parts = [];
+
+    if (opts.filePayload && opts.filePayload.kind === 'pdf' && opts.filePayload.base64) {
+      parts.push({ text: instruction });
+      parts.push({
+        inline_data: {
+          mime_type: 'application/pdf',
+          data: opts.filePayload.base64
+        }
+      });
+    } else {
+      var combined = instruction + '\n\nContent to convert into notes:\n' + String(opts.promptText || '');
+      parts.push({ text: combined });
+    }
+
+    return {
+      contents: [{ role: 'user', parts: parts }],
+      generationConfig: {
+        temperature: 0.3,
+        responseMimeType: 'application/json'
+      }
+    };
+  }
+
+  function normalizeBulletLines(bodyText) {
+    return String(bodyText || '')
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map(function (line) {
+        var t = line.trimRight();
+        if (/^\s*[-*+]\s+\[\s*[xX ]?\s*\]\s+/.test(t)) {
+          return t.replace(/^\s*[-*+]\s+\[\s*([xX ]?)\s*\]\s+/, function (_, mark) {
+            return (mark && mark.toLowerCase() === 'x' ? '- [x] ' : '- [ ] ');
+          });
+        }
+        if (/^\s*[-*]\s+/.test(t)) {
+          return t.replace(/^\s*[-*]\s+/, '• ');
+        }
+        return stripMarkdownBold(t);
+      })
+      .join('\n')
+      .trim();
+  }
+
+  function parseGeminiNoteResponse(apiResponseJson, fallbackTitle, sourceTags) {
+    if (apiResponseJson && apiResponseJson.promptFeedback && apiResponseJson.promptFeedback.blockReason) {
+      throw new Error('Gemini blocked this request: ' + apiResponseJson.promptFeedback.blockReason);
+    }
+    var candidates = apiResponseJson && apiResponseJson.candidates;
+    if (!Array.isArray(candidates) || !candidates.length) {
+      throw new Error('Gemini returned no candidates.');
+    }
+    var content = candidates[0].content;
+    var parts = content && Array.isArray(content.parts) ? content.parts : [];
+    var rawText = parts
+      .map(function (p) { return p && p.text ? String(p.text) : ''; })
+      .join('\n')
+      .trim();
+
+    if (!rawText) {
+      throw new Error('Gemini returned an empty response.');
+    }
+
+    var cleanedJsonText = rawText
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    var parsed = null;
+    try {
+      parsed = JSON.parse(cleanedJsonText);
+    } catch (e) {
+      var braceMatch = cleanedJsonText.match(/\{[\s\S]*\}/);
+      if (braceMatch) {
+        try {
+          parsed = JSON.parse(braceMatch[0]);
+        } catch (innerErr) {
+          parsed = null;
+        }
+      }
+    }
+
+    var extraTags = Array.isArray(sourceTags) ? sourceTags : [];
+    var mergeTags = function (list) {
+      var seen = {};
+      var merged = [];
+      var combined = (Array.isArray(list) ? list : []).concat(extraTags);
+      for (var i = 0; i < combined.length; i++) {
+        var tag = String(combined[i] || '').replace(/^#+/, '').trim().toLowerCase();
+        if (tag && !seen[tag]) {
+          seen[tag] = true;
+          merged.push(tag);
+        }
+      }
+      return merged;
+    };
+
+    if (parsed && typeof parsed === 'object' && parsed.body) {
+      var title = stripMarkdownBold(parsed.title || '').trim() || fallbackTitle || generateTitleFromText(parsed.body);
+      var body = normalizeBulletLines(parsed.body);
+      var category = CATEGORIES.indexOf(parsed.category) !== -1
+        ? parsed.category
+        : inferCategory(title + ' ' + body);
+      return {
+        title: title,
+        body: body,
+        category: category,
+        tags: mergeTags(parsed.tags)
+      };
+    }
+
+    // Fallback when Gemini returns plain markdown text instead of JSON
+    var mdLines = rawText.split(/\r?\n/);
+    var extractedTitle = fallbackTitle || '';
+    if (mdLines.length && /^#{1,3}\s+/.test(mdLines[0])) {
+      extractedTitle = stripMarkdownBold(mdLines[0].replace(/^#{1,3}\s+/, '')).trim();
+      mdLines = mdLines.slice(1);
+    }
+    var fallbackBody = normalizeBulletLines(mdLines.join('\n'));
+    return {
+      title: extractedTitle || generateTitleFromText(fallbackBody),
+      body: fallbackBody || normalizeBulletLines(rawText),
+      category: inferCategory((extractedTitle || '') + ' ' + fallbackBody),
+      tags: mergeTags([])
+    };
+  }
+
+  function classifyGeminiError(status, errBodyText, errObj) {
+    var apiMsg = '';
+    if (errBodyText) {
+      try {
+        var parsedErr = JSON.parse(errBodyText);
+        if (parsedErr && parsedErr.error && parsedErr.error.message) {
+          apiMsg = String(parsedErr.error.message);
+        }
+      } catch (e) {
+        apiMsg = String(errBodyText).slice(0, 160);
+      }
+    }
+
+    if (!status && errObj) {
+      return 'Network error while reaching Gemini API. Check internet connectivity or clear the key to use offline mode.';
+    }
+    if (status === 400) {
+      return 'Bad request (400): ' + (apiMsg || 'Check the selected model name or uploaded file format.');
+    }
+    if (status === 401 || status === 403) {
+      return 'Invalid or unauthorized Gemini API key (' + status + '). Please verify your key in AI Settings.';
+    }
+    if (status === 404) {
+      return 'Model not found (404): ' + (apiMsg || 'Select gemini-2.5-flash or check your custom model name.');
+    }
+    if (status === 429) {
+      return 'Rate limit or quota exceeded (429). Wait a moment and retry, or switch to gemini-2.5-flash.';
+    }
+    return 'Gemini API error (' + status + '): ' + (apiMsg || 'Unexpected response.');
+  }
+
+  function callGeminiGenerate(params) {
+    var apiKey = String(params.apiKey || '').trim();
+    if (!apiKey) {
+      return Promise.reject(new Error('Gemini API key is not configured.'));
+    }
+    var fetchImpl = params.fetchFn || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchImpl) {
+      return Promise.reject(new Error('Fetch API is unavailable in this environment.'));
+    }
+    var endpoint = buildGeminiEndpoint(params.model);
+    return fetchImpl(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify(params.requestBody)
+    }).then(
+      function (response) {
+        if (!response.ok) {
+          return response.text().then(function (txt) {
+            var err = new Error(classifyGeminiError(response.status, txt));
+            err.status = response.status;
+            err.isApiError = true;
+            throw err;
+          });
+        }
+        return response.json();
+      },
+      function (networkErr) {
+        if (networkErr && networkErr.isApiError) throw networkErr;
+        var wrapped = new Error(classifyGeminiError(0, '', networkErr));
+        wrapped.isNetworkError = true;
+        throw wrapped;
+      }
+    );
+  }
+
   // Browser UI Bootstrap
   if (typeof document !== 'undefined' && typeof window !== 'undefined') {
     var state = loadInitialState();
@@ -611,6 +1089,9 @@
       libFilter: 'all',
       libSearch: '',
       libSort: 'pinned-newest',
+      activePreset: 'crystal-bullets',
+      pendingAttachment: null,
+      aiBusy: false,
       lastBotResultIds: [],
       confirmAction: null,
       lastExport: null,
@@ -637,6 +1118,10 @@
     var dom = {
       html: document.documentElement,
       themeMeta: document.querySelector('meta[name="theme-color"]'),
+      headerStatusPill: document.getElementById('headerStatusPill'),
+      headerStatusText: document.getElementById('headerStatusText'),
+      btnAiSettings: document.getElementById('btnAiSettings'),
+      btnAiSettingsLabel: document.getElementById('btnAiSettingsLabel'),
       btnThemeToggle: document.getElementById('btnThemeToggle'),
       btnHelpModal: document.getElementById('btnHelpModal'),
 
@@ -663,7 +1148,17 @@
       btnClearChat: document.getElementById('btnClearChat'),
       chatMessages: document.getElementById('chatMessages'),
       quickChips: document.getElementById('quickChips'),
+      presetChips: document.getElementById('presetChips'),
+      attachmentBar: document.getElementById('attachmentBar'),
+      attachmentTypeBadge: document.getElementById('attachmentTypeBadge'),
+      attachmentFileName: document.getElementById('attachmentFileName'),
+      attachmentFileSize: document.getElementById('attachmentFileSize'),
+      btnAttachmentAiSetup: document.getElementById('btnAttachmentAiSetup'),
+      btnConvertAttachment: document.getElementById('btnConvertAttachment'),
+      btnRemoveAttachment: document.getElementById('btnRemoveAttachment'),
       chatForm: document.getElementById('chatForm'),
+      fileUploadInput: document.getElementById('fileUploadInput'),
+      btnAttachFile: document.getElementById('btnAttachFile'),
       btnMicLang: document.getElementById('btnMicLang'),
       btnMic: document.getElementById('btnMic'),
       chatInput: document.getElementById('chatInput'),
@@ -671,6 +1166,7 @@
       libSearchInput: document.getElementById('libSearchInput'),
       btnClearSearch: document.getElementById('btnClearSearch'),
       btnNewNote: document.getElementById('btnNewNote'),
+      btnLibraryUpload: document.getElementById('btnLibraryUpload'),
       btnExportAllMd: document.getElementById('btnExportAllMd'),
       btnExportAllTxt: document.getElementById('btnExportAllTxt'),
       libFilterChips: document.getElementById('libFilterChips'),
@@ -716,6 +1212,21 @@
       btnCloseHelpModal: document.getElementById('btnCloseHelpModal'),
       btnDoneHelpModal: document.getElementById('btnDoneHelpModal'),
 
+      aiSettingsModalBackdrop: document.getElementById('aiSettingsModalBackdrop'),
+      btnCloseAiSettings: document.getElementById('btnCloseAiSettings'),
+      aiSettingsForm: document.getElementById('aiSettingsForm'),
+      geminiKeyInput: document.getElementById('geminiKeyInput'),
+      btnToggleKeyVisibility: document.getElementById('btnToggleKeyVisibility'),
+      geminiModelSelect: document.getElementById('geminiModelSelect'),
+      geminiLangSelect: document.getElementById('geminiLangSelect'),
+      geminiCustomModelGroup: document.getElementById('geminiCustomModelGroup'),
+      geminiCustomModelInput: document.getElementById('geminiCustomModelInput'),
+      aiTestStatus: document.getElementById('aiTestStatus'),
+      btnTestGemini: document.getElementById('btnTestGemini'),
+      btnClearGeminiKey: document.getElementById('btnClearGeminiKey'),
+      btnCancelAiSettings: document.getElementById('btnCancelAiSettings'),
+      btnSaveAiSettings: document.getElementById('btnSaveAiSettings'),
+
       toastContainer: document.getElementById('toastContainer')
     };
 
@@ -731,6 +1242,8 @@
               speechRate: Number(parsed.speechRate) >= 0.75 && Number(parsed.speechRate) <= 1.5 ? Number(parsed.speechRate) : 1,
               voiceURI: parsed.voiceURI || 'auto',
               micLang: parsed.micLang === 'hi-IN' ? 'hi-IN' : 'en-IN',
+              geminiModel: parsed.geminiModel || DEFAULT_GEMINI_MODEL,
+              geminiLanguage: parsed.geminiLanguage || 'auto',
               notes: parsed.notes,
               chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory.slice(-MAX_CHAT_HISTORY) : []
             };
@@ -750,6 +1263,8 @@
         speechRate: 1,
         voiceURI: 'auto',
         micLang: 'en-IN',
+        geminiModel: DEFAULT_GEMINI_MODEL,
+        geminiLanguage: 'auto',
         notes: getSampleNotes(),
         chatHistory: []
       };
@@ -764,6 +1279,8 @@
         speechRate: state.speechRate,
         voiceURI: state.voiceURI,
         micLang: state.micLang,
+        geminiModel: state.geminiModel,
+        geminiLanguage: state.geminiLanguage,
         notes: state.notes,
         chatHistory: state.chatHistory.slice(-MAX_CHAT_HISTORY)
       };
@@ -1358,13 +1875,21 @@
       }
     }
 
-    function renderNoteBodyElement(note) {
+    function renderNoteBodyElement(note, customClass) {
       var container = document.createElement('div');
-      container.className = 'note-card-body';
+      container.className = customClass || 'note-card-body';
       var lines = String(note.body || '').split(/\r?\n/);
 
       for (var i = 0; i < lines.length; i++) {
         (function (lineIndex, rawLine) {
+          var trimmed = rawLine.trim();
+          if (!trimmed) {
+            var spacer = document.createElement('div');
+            spacer.className = 'note-line-spacer';
+            container.appendChild(spacer);
+            return;
+          }
+
           var checkMatch = rawLine.match(/^-\s*\[([xX ])\]\s+(.*)$/);
           if (checkMatch) {
             var checked = checkMatch[1].toLowerCase() === 'x';
@@ -1379,16 +1904,60 @@
               updateNote(note.id, { body: allLines.join('\n') });
             });
             var span = document.createElement('span');
-            span.textContent = checkMatch[2];
+            span.textContent = stripMarkdownBold(checkMatch[2]);
             label.appendChild(cb);
             label.appendChild(span);
             container.appendChild(label);
-          } else {
-            var div = document.createElement('div');
-            div.className = 'note-line';
-            div.textContent = rawLine || ' ';
-            container.appendChild(div);
+            return;
           }
+
+          var headingMatch =
+            trimmed.match(/^#{1,3}\s+(.+)$/) ||
+            trimmed.match(/^((?:Summary|Quick Summary|Overview|Key Points|Core Notes|Core Study Points|Key Concepts(?: & Study Points)?|Key Takeaways|Quick Takeaways|Action Items(?: \/ Follow-ups)?|Quick Revision Prompts|Exam Q&A(?: \/ Key Points)?|Examples & Details|Notes|मुख्य बिंदु|सारांश|जरूरी काम|ज़रूरी काम))\s*:$/i);
+          if (headingMatch) {
+            var hDiv = document.createElement('div');
+            hDiv.className = 'note-section-heading';
+            hDiv.textContent = stripMarkdownBold(headingMatch[1]).replace(/:$/, '');
+            container.appendChild(hDiv);
+            return;
+          }
+
+          var bulletMatch = trimmed.match(/^(?:[•*\-]|\u2022)\s+(.+)$/);
+          if (bulletMatch) {
+            var bRow = document.createElement('div');
+            bRow.className = 'note-bullet-row';
+            var marker = document.createElement('span');
+            marker.className = 'note-bullet-marker';
+            marker.textContent = '•';
+            var bText = document.createElement('span');
+            bText.className = 'note-bullet-text';
+            bText.textContent = stripMarkdownBold(bulletMatch[1]);
+            bRow.appendChild(marker);
+            bRow.appendChild(bText);
+            container.appendChild(bRow);
+            return;
+          }
+
+          var numMatch = trimmed.match(/^(\d+[.)])\s+(.+)$/);
+          if (numMatch) {
+            var nRow = document.createElement('div');
+            nRow.className = 'note-bullet-row';
+            var nMarker = document.createElement('span');
+            nMarker.className = 'note-bullet-marker';
+            nMarker.textContent = numMatch[1];
+            var nText = document.createElement('span');
+            nText.className = 'note-bullet-text';
+            nText.textContent = stripMarkdownBold(numMatch[2]);
+            nRow.appendChild(nMarker);
+            nRow.appendChild(nText);
+            container.appendChild(nRow);
+            return;
+          }
+
+          var div = document.createElement('div');
+          div.className = 'note-line';
+          div.textContent = stripMarkdownBold(rawLine);
+          container.appendChild(div);
         })(i, lines[i]);
       }
       return container;
@@ -1570,10 +2139,19 @@
       header.appendChild(badges);
       card.appendChild(header);
 
-      var bodyEl = document.createElement('div');
-      bodyEl.className = 'bot-note-body';
-      bodyEl.textContent = note.body;
-      card.appendChild(bodyEl);
+      card.appendChild(renderNoteBodyElement(note, 'bot-note-body'));
+
+      if (note.tags && note.tags.length) {
+        var botTagsRow = document.createElement('div');
+        botTagsRow.className = 'note-tags-row';
+        for (var bt = 0; bt < note.tags.length; bt++) {
+          var bPill = document.createElement('span');
+          bPill.className = 'tag-pill';
+          bPill.textContent = '#' + note.tags[bt];
+          botTagsRow.appendChild(bPill);
+        }
+        card.appendChild(botTagsRow);
+      }
 
       if (getNoteById(note.id)) {
         var actions = document.createElement('div');
@@ -1598,6 +2176,26 @@
           if (live) openNoteModal(live);
         });
         actions.appendChild(editBtn);
+
+        var txtBtn = document.createElement('button');
+        txtBtn.type = 'button';
+        txtBtn.className = 'mini-action-btn';
+        txtBtn.textContent = '⬇ .txt';
+        txtBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live) exportSingleNote(live, 'txt');
+        });
+        actions.appendChild(txtBtn);
+
+        var mdBtn = document.createElement('button');
+        mdBtn.type = 'button';
+        mdBtn.className = 'mini-action-btn';
+        mdBtn.textContent = '⬇ .md';
+        mdBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live) exportSingleNote(live, 'md');
+        });
+        actions.appendChild(mdBtn);
 
         var delBtn = document.createElement('button');
         delBtn.type = 'button';
@@ -1689,7 +2287,7 @@
     function appendBotMessage(text, options) {
       var opts = options || {};
       var snapshots = (opts.notes || []).map(function (n) {
-        return { id: n.id, title: n.title, body: n.body, category: n.category, pinned: n.pinned, isExample: n.isExample };
+        return { id: n.id, title: n.title, body: n.body, category: n.category, tags: n.tags || [], pinned: n.pinned, isExample: n.isExample };
       });
       var noteIds = (opts.notes || []).map(function (n) { return n.id; });
       if (noteIds.length) ui.lastBotResultIds = noteIds.slice();
@@ -1708,9 +2306,10 @@
         var note = createNote({ body: sug.payload });
         appendBotMessage('✅ Saved note!', { notes: [note] });
       } else if (sug.action === 'format_raw') {
-        var structured = structureRoughText(sug.payload);
-        var formattedNote = createNote(structured);
-        appendBotMessage('✨ Structured into bullet points and saved!', { notes: [formattedNote] });
+        formatTextWithAiOrOffline({
+          rawText: sug.payload,
+          preset: ui.activePreset
+        });
       } else if (sug.action === 'search_raw') {
         executeBotCommand('search ' + sug.payload, true);
       } else if (sug.action === 'read_id') {
@@ -1727,6 +2326,8 @@
             appendBotMessage('🗑️ Deleted note: "' + removed.title + '"');
           });
         }
+      } else if (sug.action === 'open_ai_settings') {
+        openAiSettingsModal();
       } else if (sug.action === 'run_cmd') {
         executeBotCommand(sug.command, false);
       }
@@ -1895,13 +2496,11 @@
           appendBotMessage('Paste your rough text after "format:", e.g.\nformat: team meeting at 10am review slides, buy markers, email Priya before 5pm');
           return;
         }
-        var structured = structureRoughText(cmd.payload);
-        var created = createNote(structured);
-        var prefixMsg =
-          cmd.intent === 'format_auto'
-            ? '✨ Detected rough text — cleaned into ' + structured.bulletCount + ' structured bullet points & saved!'
-            : '✨ Formatted into ' + structured.bulletCount + ' clean bullet points & saved!';
-        appendBotMessage(prefixMsg, { notes: [created] });
+        formatTextWithAiOrOffline({
+          rawText: cmd.payload,
+          preset: ui.activePreset,
+          autoDetected: cmd.intent === 'format_auto'
+        });
         return;
       }
 
@@ -2022,6 +2621,376 @@
       }
     }
 
+    // AI Status, Settings Modal, Presets & File Upload Workflow
+    function updateAiStatusUI() {
+      var hasKey = Boolean(getStoredGeminiKey());
+      dom.headerStatusPill.classList.toggle('ai-active', hasKey);
+      dom.headerStatusText.textContent = hasKey ? 'Gemini AI' : 'Offline';
+      dom.btnAiSettings.classList.toggle('configured', hasKey);
+      dom.btnAiSettingsLabel.textContent = hasKey ? 'AI ✓' : 'AI';
+      renderAttachmentBar();
+    }
+
+    function updatePresetUI() {
+      var btns = dom.presetChips ? dom.presetChips.querySelectorAll('.preset-btn') : [];
+      for (var i = 0; i < btns.length; i++) {
+        var preset = btns[i].getAttribute('data-preset');
+        btns[i].classList.toggle('active', preset === ui.activePreset);
+      }
+      if (dom.btnConvertAttachment) {
+        var info = PRESET_CONFIG[ui.activePreset] || PRESET_CONFIG['crystal-bullets'];
+        dom.btnConvertAttachment.textContent = '✨ ' + info.label;
+      }
+    }
+
+    function renderAttachmentBar() {
+      var att = ui.pendingAttachment;
+      if (!att) {
+        dom.attachmentBar.classList.add('hidden');
+        dom.btnAttachFile.classList.remove('has-file');
+        return;
+      }
+      dom.attachmentBar.classList.remove('hidden');
+      dom.btnAttachFile.classList.add('has-file');
+      dom.attachmentTypeBadge.textContent = att.badge;
+      dom.attachmentFileName.textContent = att.name;
+      dom.attachmentFileSize.textContent = att.sizeLabel;
+      var needsKeyForPdf = att.kind === 'pdf' && !getStoredGeminiKey();
+      dom.btnAttachmentAiSetup.classList.toggle('hidden', !needsKeyForPdf);
+    }
+
+    function clearPendingAttachment() {
+      ui.pendingAttachment = null;
+      if (dom.fileUploadInput) dom.fileUploadInput.value = '';
+      renderAttachmentBar();
+    }
+
+    function appendLoadingBubble(text) {
+      var el = document.createElement('div');
+      el.className = 'chat-msg bot';
+      var bubble = document.createElement('div');
+      bubble.className = 'chat-bubble';
+      bubble.textContent = text;
+      el.appendChild(bubble);
+      dom.chatMessages.appendChild(el);
+      dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+      return el;
+    }
+
+    function removeLoadingBubble(el) {
+      if (el && el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+    }
+
+    function saveAndDisplayOfflineStructured(rawText, options) {
+      var opts = options || {};
+      var structured = structureRoughText(rawText, {
+        preset: opts.preset || ui.activePreset,
+        titleHint: opts.titleHint || ''
+      });
+      if (opts.sourceTags && opts.sourceTags.length) {
+        var seen = {};
+        var merged = [];
+        var allTags = (structured.tags || []).concat(opts.sourceTags);
+        for (var i = 0; i < allTags.length; i++) {
+          var t = String(allTags[i] || '').toLowerCase();
+          if (t && !seen[t]) {
+            seen[t] = true;
+            merged.push(t);
+          }
+        }
+        structured.tags = merged;
+      }
+      var created = createNote(structured);
+      var presetLabel = (PRESET_CONFIG[opts.preset || ui.activePreset] || PRESET_CONFIG['crystal-bullets']).label;
+      var msg = opts.sourceFilename
+        ? '📄 Converted "' + opts.sourceFilename + '" offline (' + presetLabel + ') & saved to Notes Library!'
+        : (opts.autoDetected
+          ? '✨ Detected rough text — cleaned into ' + structured.bulletCount + ' structured bullets (' + presetLabel + ') & saved!'
+          : '✨ Formatted into ' + structured.bulletCount + ' clean bullet points (' + presetLabel + ') & saved!');
+      appendBotMessage(msg, { notes: [created] });
+    }
+
+    function formatTextWithAiOrOffline(opts) {
+      var apiKey = getStoredGeminiKey();
+      var preset = opts.preset || ui.activePreset;
+      if (!apiKey) {
+        saveAndDisplayOfflineStructured(opts.rawText, opts);
+        return;
+      }
+
+      if (ui.aiBusy) {
+        showToast('Please wait for the current AI request to finish.', 'info');
+        return;
+      }
+      ui.aiBusy = true;
+      var loadingEl = appendLoadingBubble('🤖 Generating ' + PRESET_CONFIG[preset].label + ' notes with Gemini...');
+      var model = state.geminiModel || DEFAULT_GEMINI_MODEL;
+      var requestBody = buildGeminiRequestBody({
+        promptText: opts.rawText,
+        preset: preset,
+        outputLanguage: state.geminiLanguage || 'auto',
+        userInstruction: opts.userInstruction || '',
+        sourceFilename: opts.sourceFilename || ''
+      });
+
+      callGeminiGenerate({ apiKey: apiKey, model: model, requestBody: requestBody })
+        .then(function (json) {
+          removeLoadingBubble(loadingEl);
+          ui.aiBusy = false;
+          var parsedNote = parseGeminiNoteResponse(json, opts.titleHint || '', opts.sourceTags || []);
+          var created = createNote(parsedNote);
+          var prefix = opts.sourceFilename
+            ? '✨ Gemini converted "' + opts.sourceFilename + '" (' + PRESET_CONFIG[preset].label + ') & saved!'
+            : '✨ Gemini formatted your notes (' + PRESET_CONFIG[preset].label + ') & saved!';
+          appendBotMessage(prefix, { notes: [created] });
+        })
+        .catch(function (err) {
+          removeLoadingBubble(loadingEl);
+          ui.aiBusy = false;
+          if (err && err.isNetworkError) {
+            showToast('Network unavailable — used offline formatter instead.', 'warning');
+            saveAndDisplayOfflineStructured(opts.rawText, opts);
+          } else {
+            appendBotMessage(
+              '⚠️ ' + (err && err.message ? err.message : 'Gemini request failed.') + '\nFalling back to offline formatter...',
+              {
+                suggestions: [{ label: '⚙️ Open AI Settings', action: 'open_ai_settings' }]
+              }
+            );
+            saveAndDisplayOfflineStructured(opts.rawText, opts);
+          }
+        });
+    }
+
+    function handleSelectedFile(file) {
+      var check = validateUploadFile(file);
+      if (!check.ok) {
+        showToast(check.reason, 'warning');
+        if (dom.fileUploadInput) dom.fileUploadInput.value = '';
+        return;
+      }
+
+      if (typeof FileReader === 'undefined') {
+        showToast('FileReader API is unavailable in this environment.', 'warning');
+        return;
+      }
+
+      var reader = new FileReader();
+      reader.onerror = function () {
+        showToast('Failed to read "' + file.name + '".', 'warning');
+      };
+
+      if (check.kind === 'pdf') {
+        reader.onload = function () {
+          var dataUrl = String(reader.result || '');
+          var commaIdx = dataUrl.indexOf(',');
+          var base64 = commaIdx !== -1 ? dataUrl.slice(commaIdx + 1) : '';
+          if (!base64) {
+            showToast('Could not read PDF bytes.', 'warning');
+            return;
+          }
+          ui.pendingAttachment = {
+            name: file.name,
+            ext: check.ext,
+            badge: check.badge,
+            kind: 'pdf',
+            size: file.size,
+            sizeLabel: check.sizeLabel,
+            base64: base64
+          };
+          renderAttachmentBar();
+          if (ui.activeTab !== 'bot') switchTab('bot');
+          if (!getStoredGeminiKey()) {
+            showToast('PDF attached! Add your Gemini API key in AI Settings to analyze PDFs.', 'info', 'AI Settings', openAiSettingsModal);
+          } else {
+            showToast('Attached ' + file.name + ' (' + check.sizeLabel + ')', 'success');
+          }
+          dom.chatInput.focus();
+        };
+        reader.readAsDataURL(file);
+      } else {
+        reader.onload = function () {
+          var cleanText = preprocessTextFileContent(String(reader.result || ''), check.ext);
+          if (!cleanText) {
+            showToast('"' + file.name + '" appears to be empty.', 'warning');
+            return;
+          }
+          ui.pendingAttachment = {
+            name: file.name,
+            ext: check.ext,
+            badge: check.badge,
+            kind: 'text',
+            size: file.size,
+            sizeLabel: check.sizeLabel,
+            text: cleanText
+          };
+          renderAttachmentBar();
+          if (ui.activeTab !== 'bot') switchTab('bot');
+          showToast('Attached ' + file.name + ' (' + check.sizeLabel + ')', 'success');
+          dom.chatInput.focus();
+        };
+        reader.readAsText(file);
+      }
+    }
+
+    function processPendingAttachment(userInstruction) {
+      var att = ui.pendingAttachment;
+      if (!att) return;
+
+      var preset = ui.activePreset || 'crystal-bullets';
+      var presetLabel = PRESET_CONFIG[preset].label;
+      var sourceTags = makeSourceTags(att.name, att.ext);
+      var titleHint = att.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+
+      if (att.kind === 'pdf') {
+        var apiKey = getStoredGeminiKey();
+        if (!apiKey) {
+          appendBotMessage(
+            '🔑 A Gemini API key is required to analyze PDF files ("' + att.name + '").\nOpen AI Settings to enter your own key (saved only in browser localStorage). Text files (.txt, .md, .csv, .json, .html) work 100% offline without a key!',
+            {
+              suggestions: [{ label: '🔑 Open AI Settings', action: 'open_ai_settings', primary: true }]
+            }
+          );
+          return;
+        }
+        if (ui.aiBusy) {
+          showToast('Please wait for the current AI request to finish.', 'info');
+          return;
+        }
+
+        clearPendingAttachment();
+        appendUserMessage(
+          '📎 Uploaded PDF: ' + att.name + ' (' + att.sizeLabel + ') • Style: ' + presetLabel +
+          (userInstruction ? '\nInstruction: ' + userInstruction : '')
+        );
+
+        ui.aiBusy = true;
+        var loadingEl = appendLoadingBubble('🤖 Analyzing PDF "' + att.name + '" with Gemini (' + presetLabel + ')...');
+        var model = state.geminiModel || DEFAULT_GEMINI_MODEL;
+        var reqBody = buildGeminiRequestBody({
+          preset: preset,
+          outputLanguage: state.geminiLanguage || 'auto',
+          userInstruction: userInstruction,
+          sourceFilename: att.name,
+          filePayload: { kind: 'pdf', base64: att.base64 }
+        });
+
+        callGeminiGenerate({ apiKey: apiKey, model: model, requestBody: reqBody })
+          .then(function (json) {
+            removeLoadingBubble(loadingEl);
+            ui.aiBusy = false;
+            var parsedNote = parseGeminiNoteResponse(json, titleHint || att.name, sourceTags);
+            var created = createNote(parsedNote);
+            appendBotMessage('📄✨ Gemini extracted structured notes from "' + att.name + '" & saved to Notes Library!', {
+              notes: [created]
+            });
+          })
+          .catch(function (err) {
+            removeLoadingBubble(loadingEl);
+            ui.aiBusy = false;
+            appendBotMessage(
+              '⚠️ Could not process PDF "' + att.name + '": ' + (err && err.message ? err.message : 'Request failed.'),
+              {
+                suggestions: [{ label: '⚙️ Open AI Settings', action: 'open_ai_settings', primary: true }]
+              }
+            );
+          });
+        return;
+      }
+
+      // Text file (.txt, .md, .csv, .json, .html)
+      clearPendingAttachment();
+      appendUserMessage(
+        '📎 Uploaded ' + att.badge + ': ' + att.name + ' (' + att.sizeLabel + ') • Style: ' + presetLabel +
+        (userInstruction ? '\nInstruction: ' + userInstruction : '')
+      );
+
+      formatTextWithAiOrOffline({
+        rawText: att.text,
+        preset: preset,
+        titleHint: titleHint,
+        sourceFilename: att.name,
+        sourceTags: sourceTags,
+        userInstruction: userInstruction
+      });
+    }
+
+    function openAiSettingsModal() {
+      var existingKey = getStoredGeminiKey();
+      dom.geminiKeyInput.value = existingKey;
+      dom.geminiKeyInput.type = 'password';
+      dom.btnToggleKeyVisibility.textContent = 'Show';
+
+      var savedModel = state.geminiModel || DEFAULT_GEMINI_MODEL;
+      var presetModels = ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'];
+      if (presetModels.indexOf(savedModel) !== -1) {
+        dom.geminiModelSelect.value = savedModel;
+        dom.geminiCustomModelGroup.classList.add('hidden');
+        dom.geminiCustomModelInput.value = '';
+      } else {
+        dom.geminiModelSelect.value = 'custom';
+        dom.geminiCustomModelGroup.classList.remove('hidden');
+        dom.geminiCustomModelInput.value = savedModel;
+      }
+
+      dom.geminiLangSelect.value = state.geminiLanguage || 'auto';
+      dom.aiTestStatus.classList.add('hidden');
+      dom.aiTestStatus.className = 'ai-test-status hidden';
+      dom.aiTestStatus.textContent = '';
+
+      dom.aiSettingsModalBackdrop.classList.remove('hidden');
+      setTimeout(function () {
+        dom.geminiKeyInput.focus();
+      }, 30);
+    }
+
+    function closeAiSettingsModal() {
+      dom.aiSettingsModalBackdrop.classList.add('hidden');
+    }
+
+    function getSelectedModalModel() {
+      if (dom.geminiModelSelect.value === 'custom') {
+        return dom.geminiCustomModelInput.value.trim() || DEFAULT_GEMINI_MODEL;
+      }
+      return dom.geminiModelSelect.value || DEFAULT_GEMINI_MODEL;
+    }
+
+    function showAiTestStatus(message, statusType) {
+      dom.aiTestStatus.textContent = message;
+      dom.aiTestStatus.className = 'ai-test-status' + (statusType ? ' ' + statusType : '');
+      dom.aiTestStatus.classList.remove('hidden');
+    }
+
+    function testGeminiConnection() {
+      var key = dom.geminiKeyInput.value.trim();
+      var model = getSelectedModalModel();
+      if (!key) {
+        showAiTestStatus('Enter a Gemini API key first to test the connection.', 'error');
+        return;
+      }
+      dom.btnTestGemini.disabled = true;
+      showAiTestStatus('Testing connection to ' + model + '...', '');
+
+      callGeminiGenerate({
+        apiKey: key,
+        model: model,
+        requestBody: {
+          contents: [{ role: 'user', parts: [{ text: 'Reply with the word OK.' }] }],
+          generationConfig: { maxOutputTokens: 16 }
+        }
+      })
+        .then(function () {
+          dom.btnTestGemini.disabled = false;
+          showAiTestStatus('✅ Connected successfully to ' + model + '!', 'success');
+        })
+        .catch(function (err) {
+          dom.btnTestGemini.disabled = false;
+          showAiTestStatus('❌ ' + (err && err.message ? err.message : 'Connection failed.'), 'error');
+        });
+    }
+
     // Mic Dictation (Web Speech API)
     function updateMicUI() {
       dom.btnMicLang.textContent = state.micLang === 'hi-IN' ? 'HI' : 'EN';
@@ -2105,6 +3074,51 @@
 
     // Event Wiring
     function bindEvents() {
+      dom.btnAiSettings.addEventListener('click', openAiSettingsModal);
+      dom.btnAttachmentAiSetup.addEventListener('click', openAiSettingsModal);
+      dom.btnCloseAiSettings.addEventListener('click', closeAiSettingsModal);
+      dom.btnCancelAiSettings.addEventListener('click', closeAiSettingsModal);
+
+      dom.btnToggleKeyVisibility.addEventListener('click', function () {
+        var isHidden = dom.geminiKeyInput.type === 'password';
+        dom.geminiKeyInput.type = isHidden ? 'text' : 'password';
+        dom.btnToggleKeyVisibility.textContent = isHidden ? 'Hide' : 'Show';
+      });
+
+      dom.geminiModelSelect.addEventListener('change', function () {
+        var isCustom = dom.geminiModelSelect.value === 'custom';
+        dom.geminiCustomModelGroup.classList.toggle('hidden', !isCustom);
+        if (isCustom) dom.geminiCustomModelInput.focus();
+      });
+
+      dom.btnTestGemini.addEventListener('click', testGeminiConnection);
+
+      dom.btnClearGeminiKey.addEventListener('click', function () {
+        clearStoredGeminiKey();
+        dom.geminiKeyInput.value = '';
+        updateAiStatusUI();
+        showAiTestStatus('Cleared saved API key from localStorage. Offline mode active.', '');
+        showToast('Gemini API key cleared', 'info');
+      });
+
+      dom.aiSettingsForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var keyVal = dom.geminiKeyInput.value.trim();
+        var modelVal = getSelectedModalModel();
+        var langVal = dom.geminiLangSelect.value || 'auto';
+
+        setStoredGeminiKey(keyVal);
+        state.geminiModel = modelVal;
+        state.geminiLanguage = langVal;
+        persistState();
+        updateAiStatusUI();
+        closeAiSettingsModal();
+        showToast(
+          keyVal ? 'AI Settings saved (' + modelVal + ')' : 'AI Settings saved (Offline mode)',
+          'success'
+        );
+      });
+
       dom.btnThemeToggle.addEventListener('click', function () {
         applyTheme(state.theme === 'dark' ? 'light' : 'dark');
       });
@@ -2161,10 +3175,45 @@
         }
       });
 
-      // Bot Chat Events
+      // Bot Chat Events & File Upload
+      dom.btnAttachFile.addEventListener('click', function () {
+        dom.fileUploadInput.click();
+      });
+      dom.btnLibraryUpload.addEventListener('click', function () {
+        dom.fileUploadInput.click();
+      });
+      dom.fileUploadInput.addEventListener('change', function () {
+        var file = dom.fileUploadInput.files && dom.fileUploadInput.files[0];
+        if (file) handleSelectedFile(file);
+      });
+      dom.btnRemoveAttachment.addEventListener('click', clearPendingAttachment);
+      dom.btnConvertAttachment.addEventListener('click', function () {
+        var extra = dom.chatInput.value.trim();
+        dom.chatInput.value = '';
+        autoResizeTextarea(dom.chatInput);
+        processPendingAttachment(extra);
+      });
+
+      dom.presetChips.addEventListener('click', function (e) {
+        var btn = e.target.closest('.preset-btn');
+        if (!btn) return;
+        var preset = btn.getAttribute('data-preset');
+        if (preset && PRESET_CONFIG[preset]) {
+          ui.activePreset = preset;
+          updatePresetUI();
+          showToast('Style preset: ' + PRESET_CONFIG[preset].label, 'info');
+        }
+      });
+
       dom.chatForm.addEventListener('submit', function (e) {
         e.preventDefault();
         var val = dom.chatInput.value.trim();
+        if (ui.pendingAttachment) {
+          dom.chatInput.value = '';
+          autoResizeTextarea(dom.chatInput);
+          processPendingAttachment(val);
+          return;
+        }
         if (!val) return;
         dom.chatInput.value = '';
         autoResizeTextarea(dom.chatInput);
@@ -2264,7 +3313,7 @@
           showToast('Paste or type some text first to structure it.', 'warning');
           return;
         }
-        var structured = structureRoughText(rawBody);
+        var structured = structureRoughText(rawBody, { preset: ui.activePreset });
         dom.noteBodyInput.value = structured.body;
         if (!dom.noteTitleInput.value.trim()) {
           dom.noteTitleInput.value = structured.title;
@@ -2351,7 +3400,8 @@
         { el: dom.noteModalBackdrop, close: closeNoteModal },
         { el: dom.confirmModalBackdrop, close: closeConfirmModal },
         { el: dom.exportModalBackdrop, close: function () { dom.exportModalBackdrop.classList.add('hidden'); } },
-        { el: dom.helpModalBackdrop, close: function () { dom.helpModalBackdrop.classList.add('hidden'); } }
+        { el: dom.helpModalBackdrop, close: function () { dom.helpModalBackdrop.classList.add('hidden'); } },
+        { el: dom.aiSettingsModalBackdrop, close: closeAiSettingsModal }
       ];
       for (var b = 0; b < backdrops.length; b++) {
         (function (item) {
@@ -2367,12 +3417,15 @@
           else if (!dom.noteModalBackdrop.classList.contains('hidden')) closeNoteModal();
           else if (!dom.exportModalBackdrop.classList.contains('hidden')) dom.exportModalBackdrop.classList.add('hidden');
           else if (!dom.helpModalBackdrop.classList.contains('hidden')) dom.helpModalBackdrop.classList.add('hidden');
+          else if (!dom.aiSettingsModalBackdrop.classList.contains('hidden')) closeAiSettingsModal();
         }
       });
     }
 
     // Boot App
     applyTheme(state.theme);
+    updateAiStatusUI();
+    updatePresetUI();
     initAudioPlayer();
     updateMicUI();
     bindEvents();
@@ -2383,6 +3436,10 @@
   // Export pure helpers for Node verification if loaded via require()
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      GEMINI_KEY_STORAGE: GEMINI_KEY_STORAGE,
+      DEFAULT_GEMINI_MODEL: DEFAULT_GEMINI_MODEL,
+      MAX_UPLOAD_BYTES: MAX_UPLOAD_BYTES,
+      PRESET_CONFIG: PRESET_CONFIG,
       getSampleNotes: getSampleNotes,
       containsDevanagari: containsDevanagari,
       detectSpeechLang: detectSpeechLang,
@@ -2397,7 +3454,17 @@
       formatNoteAsMarkdown: formatNoteAsMarkdown,
       formatNoteAsText: formatNoteAsText,
       searchNotesList: searchNotesList,
-      sortNotesList: sortNotesList
+      sortNotesList: sortNotesList,
+      formatFileSize: formatFileSize,
+      validateUploadFile: validateUploadFile,
+      makeSourceTags: makeSourceTags,
+      preprocessTextFileContent: preprocessTextFileContent,
+      buildGeminiEndpoint: buildGeminiEndpoint,
+      buildGeminiPromptInstruction: buildGeminiPromptInstruction,
+      buildGeminiRequestBody: buildGeminiRequestBody,
+      parseGeminiNoteResponse: parseGeminiNoteResponse,
+      classifyGeminiError: classifyGeminiError,
+      callGeminiGenerate: callGeminiGenerate
     };
   }
 })();

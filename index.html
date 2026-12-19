@@ -27,15 +27,28 @@
         </div>
         <div class="brand-text">
           <h1 class="brand-title">Notes Bot</h1>
-          <p class="brand-subtitle">Offline • EN / Hinglish / हिंदी</p>
+          <p class="brand-subtitle">Smart Notes • EN / Hinglish / हिंदी</p>
         </div>
       </div>
 
       <div class="header-actions">
-        <span class="offline-pill" title="Works 100% offline with localStorage">
+        <span class="offline-pill" id="headerStatusPill" title="Works 100% offline with localStorage">
           <span class="status-dot" aria-hidden="true"></span>
-          Offline
+          <span id="headerStatusText">Offline</span>
         </span>
+        <button
+          type="button"
+          id="btnAiSettings"
+          class="ai-settings-btn"
+          aria-label="AI Settings and Gemini API key"
+          title="AI Settings (Gemini API Key)"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l1.9 4.5L18.5 9l-4.6 1.5L12 15l-1.9-4.5L5.5 9l4.6-1.5z" />
+            <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" />
+          </svg>
+          <span id="btnAiSettingsLabel">AI</span>
+        </button>
         <button
           type="button"
           id="btnHelpModal"
@@ -209,8 +222,46 @@
             <button type="button" class="chip-btn" data-action="run" data-command="help">❓ Help</button>
           </div>
 
+          <div class="preset-chips" id="presetChips" role="group" aria-label="Note conversion style presets">
+            <span class="preset-prefix">Style:</span>
+            <button type="button" class="preset-btn active" data-preset="crystal-bullets">💎 Crystal Bullets</button>
+            <button type="button" class="preset-btn" data-preset="quick-summary">⚡ Quick Summary</button>
+            <button type="button" class="preset-btn" data-preset="exam-qa">🎓 Exam Q&amp;A / Key Points</button>
+            <button type="button" class="preset-btn" data-preset="detailed-study">📚 Detailed Study Notes</button>
+          </div>
+
+          <div class="attachment-bar hidden" id="attachmentBar" role="status" aria-live="polite">
+            <div class="attachment-info">
+              <span class="attachment-type-badge" id="attachmentTypeBadge">TXT</span>
+              <span class="attachment-name" id="attachmentFileName">file.txt</span>
+              <span class="attachment-size" id="attachmentFileSize">0 KB</span>
+            </div>
+            <div class="attachment-actions">
+              <button type="button" id="btnAttachmentAiSetup" class="mini-action-btn hidden">🔑 Add Gemini Key</button>
+              <button type="button" id="btnConvertAttachment" class="mini-action-btn primary">✨ Generate Notes</button>
+              <button type="button" id="btnRemoveAttachment" class="attachment-remove-btn" aria-label="Remove attached file" title="Remove attachment">×</button>
+            </div>
+          </div>
+
           <form class="chat-composer" id="chatForm">
+            <input
+              type="file"
+              id="fileUploadInput"
+              accept=".pdf,.txt,.md,.csv,.json,.html,text/*,application/pdf"
+              hidden
+            />
             <div class="mic-controls">
+              <button
+                type="button"
+                id="btnAttachFile"
+                class="attach-btn"
+                title="Upload PDF, TXT, MD, CSV, JSON, or HTML file"
+                aria-label="Upload file"
+              >
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+              </button>
               <button
                 type="button"
                 id="btnMicLang"
@@ -238,7 +289,7 @@
               id="chatInput"
               class="chat-input"
               rows="1"
-              placeholder="Type a command or paste rough notes (EN / Hinglish / हिंदी)..."
+              placeholder="Type a command, paste rough notes, or upload a PDF/text file..."
               aria-label="Message Notes Bot"
             ></textarea>
 
@@ -290,6 +341,7 @@
               </svg>
               <span>New Note</span>
             </button>
+            <button type="button" id="btnLibraryUpload" class="btn-secondary" title="Upload PDF or text file to generate notes">📎 Upload File</button>
             <button type="button" id="btnExportAllMd" class="btn-secondary" title="Export visible notes as Markdown">Export .md</button>
             <button type="button" id="btnExportAllTxt" class="btn-secondary" title="Export visible notes as Plain Text">Export .txt</button>
           </div>
@@ -459,6 +511,10 @@
           </ul>
         </div>
         <div class="help-section">
+          <h3>File Upload &amp; Gemini AI (Optional)</h3>
+          <p>Attach <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code>, or <code>.html</code> files (up to 10 MB) and choose a style preset. Text files work 100% offline; add your own Gemini API key in <strong>AI Settings</strong> to unlock AI-powered study notes and PDF analysis. Your key stays strictly in your browser's <code>localStorage</code>.</p>
+        </div>
+        <div class="help-section">
           <h3>Audio Player & Offline Storage</h3>
           <p>Read-Aloud automatically selects <code>hi-IN</code> for Devanagari Hindi text and <code>en-US</code>/<code>en-IN</code> otherwise. All notes and settings stay offline in your browser's <code>localStorage</code>.</p>
         </div>
@@ -466,6 +522,82 @@
       <div class="modal-footer modal-footer-end">
         <button type="button" id="btnDoneHelpModal" class="btn-primary">Got it</button>
       </div>
+    </div>
+  </div>
+
+  <!-- AI Settings Modal (Gemini API Key - localStorage only) -->
+  <div class="modal-backdrop hidden" id="aiSettingsModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="aiSettingsModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h2 id="aiSettingsModalTitle">✨ AI Settings (Google Gemini)</h2>
+        <button type="button" class="icon-btn" id="btnCloseAiSettings" aria-label="Close AI settings">×</button>
+      </div>
+      <form id="aiSettingsForm" class="modal-body">
+        <div class="privacy-notice">
+          🔒 <strong>Local-Only Key Storage:</strong> Your Gemini API key is saved only in this browser's <code>localStorage</code> (<code>notes_bot_gemini_key_v1</code>) and sent directly to Google's Gemini REST API via the <code>x-goog-api-key</code> header. Leave empty to stay 100% offline.
+        </div>
+
+        <div class="form-group">
+          <label for="geminiKeyInput">Gemini API Key</label>
+          <div class="key-input-row">
+            <input
+              type="password"
+              id="geminiKeyInput"
+              class="form-control"
+              placeholder="Enter your Gemini API key (never hardcoded)"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button type="button" id="btnToggleKeyVisibility" class="btn-secondary key-toggle-btn" aria-label="Show or hide API key">Show</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="geminiModelSelect">Gemini Model</label>
+            <select id="geminiModelSelect" class="form-control">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (Recommended)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+              <option value="custom">Custom model name...</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="geminiLangSelect">Preferred Output Language</label>
+            <select id="geminiLangSelect" class="form-control">
+              <option value="auto">Auto-match input</option>
+              <option value="English">English</option>
+              <option value="Hindi">Hindi (हिंदी)</option>
+              <option value="Hinglish">Hinglish (Roman Hindi + EN)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="geminiCustomModelGroup">
+          <label for="geminiCustomModelInput">Custom Gemini Model Name</label>
+          <input
+            type="text"
+            id="geminiCustomModelInput"
+            class="form-control"
+            placeholder="e.g. gemini-2.5-flash-lite"
+            autocomplete="off"
+          />
+        </div>
+
+        <div id="aiTestStatus" class="ai-test-status hidden" role="status" aria-live="polite"></div>
+
+        <div class="modal-footer">
+          <div class="modal-footer-left">
+            <button type="button" id="btnTestGemini" class="btn-secondary">Test Connection</button>
+            <button type="button" id="btnClearGeminiKey" class="btn-secondary danger-outline">Clear Key</button>
+          </div>
+          <div class="modal-footer-right">
+            <button type="button" id="btnCancelAiSettings" class="btn-secondary">Cancel</button>
+            <button type="submit" id="btnSaveAiSettings" class="btn-primary">Save Settings</button>
+          </div>
+        </div>
+      </form>
     </div>
   </div>
 

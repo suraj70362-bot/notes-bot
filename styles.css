@@ -242,6 +242,15 @@ code {
   color: var(--emerald);
 }
 
+.offline-pill.ai-active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+:root[data-theme="light"] .offline-pill.ai-active {
+  color: var(--accent);
+}
+
 .status-dot {
   width: 7px;
   height: 7px;
@@ -249,7 +258,39 @@ code {
   background: currentColor;
 }
 
-@media (max-width: 420px) {
+.ai-settings-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.ai-settings-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.ai-settings-btn.configured {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+:root[data-theme="light"] .ai-settings-btn.configured {
+  color: var(--accent);
+}
+
+@media (max-width: 460px) {
   .offline-pill {
     display: none;
   }
@@ -746,10 +787,13 @@ code {
 }
 
 .bot-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   font-size: 0.87rem;
   color: var(--text-secondary);
-  white-space: pre-wrap;
   line-height: 1.5;
+  word-break: break-word;
 }
 
 .bot-card-actions {
@@ -833,6 +877,154 @@ code {
 .chip-btn:hover {
   background: var(--bg-hover);
   border-color: var(--border-strong);
+}
+
+/* Note Style Preset Chips */
+.preset-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.preset-prefix {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex-shrink: 0;
+  padding-right: 2px;
+}
+
+.preset-btn {
+  min-height: 36px;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 0.77rem;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.preset-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.preset-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+
+:root[data-theme="light"] .preset-btn.active {
+  color: var(--accent);
+}
+
+/* File Attachment Chip Bar */
+.attachment-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+}
+
+.attachment-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+
+.attachment-type-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+  flex-shrink: 0;
+}
+
+.attachment-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.attachment-size {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.attachment-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.attachment-remove-btn {
+  min-width: 38px;
+  min-height: 38px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 1.2rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.attachment-remove-btn:hover {
+  background: var(--danger-soft);
+  color: var(--danger-hover);
+}
+
+.attach-btn {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.attach-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.attach-btn.has-file {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+:root[data-theme="light"] .attach-btn.has-file {
+  color: var(--accent);
 }
 
 .chat-composer {
@@ -1199,6 +1391,51 @@ code {
   white-space: pre-wrap;
 }
 
+.note-section-heading {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--accent-hover);
+}
+
+:root[data-theme="light"] .note-section-heading {
+  color: var(--accent);
+}
+
+.note-section-heading:first-child {
+  margin-top: 0;
+}
+
+.note-bullet-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 1px 0;
+}
+
+.note-bullet-marker {
+  color: var(--accent-hover);
+  font-weight: 700;
+  flex-shrink: 0;
+  min-width: 12px;
+}
+
+:root[data-theme="light"] .note-bullet-marker {
+  color: var(--accent);
+}
+
+.note-bullet-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+
+.note-line-spacer {
+  height: 4px;
+}
+
 .note-check-row {
   display: flex;
   align-items: flex-start;
@@ -1493,6 +1730,55 @@ code {
   margin: 0;
   font-size: 0.88rem;
   color: var(--text-secondary);
+}
+
+/* AI Settings Modal */
+.privacy-notice {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--emerald-soft);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  font-size: 0.83rem;
+  color: var(--text-primary);
+  line-height: 1.45;
+}
+
+.key-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.key-toggle-btn {
+  flex-shrink: 0;
+  min-width: 72px;
+}
+
+.ai-test-status {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: 0.85rem;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.ai-test-status.success {
+  background: var(--emerald-soft);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.ai-test-status.error {
+  background: var(--danger-soft);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.danger-outline {
+  color: var(--danger-hover);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.danger-outline:hover {
+  background: var(--danger-soft);
 }
 
 /* Toast Notifications */
