@@ -879,6 +879,12 @@ code {
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.composer-dock.drag-active {
+  background: var(--accent-soft);
+  border-top-color: var(--accent);
 }
 
 .quick-chips {
@@ -955,49 +961,82 @@ code {
   color: var(--accent);
 }
 
-/* File Attachment Chip Bar */
+/* Multi-File Attachment Queue Bar */
 .attachment-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  gap: 7px;
   padding: 8px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--accent);
   background: var(--accent-soft);
+  min-width: 0;
+  max-width: 100%;
 }
 
-.attachment-info {
+.attachment-bar-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1 1 180px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachment-summary {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.attachment-head-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.attachment-queue-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 110px;
+  overflow-y: auto;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
 }
 
 .attachment-type-badge {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.03em;
-  padding: 2px 7px;
-  border-radius: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: var(--accent);
   color: var(--text-on-accent);
   flex-shrink: 0;
 }
 
 .attachment-name {
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  max-width: 145px;
 }
 
 .attachment-size {
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: var(--text-secondary);
   flex-shrink: 0;
 }
@@ -1005,22 +1044,24 @@ code {
 .attachment-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   flex-wrap: wrap;
 }
 
 .attachment-remove-btn {
-  min-width: 38px;
-  min-height: 38px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-surface);
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
   color: var(--text-primary);
-  font-size: 1.2rem;
+  font-size: 1rem;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 .attachment-remove-btn:hover {

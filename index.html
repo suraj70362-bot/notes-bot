@@ -257,7 +257,7 @@
 
         <div class="chat-messages" id="chatMessages" role="log" aria-live="polite"></div>
 
-        <div class="composer-dock">
+        <div class="composer-dock" id="composerDock">
           <div class="quick-chips" id="quickChips" aria-label="Quick bot commands">
             <button type="button" class="chip-btn" data-action="template" data-template="save: ">📝 Save note</button>
             <button type="button" class="chip-btn" data-action="template" data-template="format: ">✨ Format rough text</button>
@@ -278,15 +278,20 @@
           </div>
 
           <div class="attachment-bar hidden" id="attachmentBar" role="status" aria-live="polite">
-            <div class="attachment-info">
-              <span class="attachment-type-badge" id="attachmentTypeBadge">TXT</span>
-              <span class="attachment-name" id="attachmentFileName">file.txt</span>
-              <span class="attachment-size" id="attachmentFileSize">0 KB</span>
+            <div class="attachment-bar-head">
+              <span class="attachment-summary" id="attachmentSummary">0 files attached</span>
+              <div class="attachment-head-controls">
+                <div class="view-switcher hidden" id="batchModeToggle" role="group" aria-label="Multi-file conversion mode">
+                  <button type="button" id="btnBatchSeparate" class="view-btn active" data-mode="separate">Separate Notes</button>
+                  <button type="button" id="btnBatchCombine" class="view-btn" data-mode="combine">Combine 1 Note</button>
+                </div>
+                <button type="button" id="btnClearAttachments" class="btn-chip-compact hidden">Clear All</button>
+              </div>
             </div>
+            <div class="attachment-queue-list" id="attachmentQueueList"></div>
             <div class="attachment-actions">
               <button type="button" id="btnAttachmentAiSetup" class="mini-action-btn hidden">🔑 Add Gemini Key</button>
               <button type="button" id="btnConvertAttachment" class="mini-action-btn primary">✨ Generate Notes</button>
-              <button type="button" id="btnRemoveAttachment" class="attachment-remove-btn" aria-label="Remove attached file" title="Remove attachment">×</button>
             </div>
           </div>
 
@@ -295,6 +300,7 @@
               type="file"
               id="fileUploadInput"
               accept=".pdf,.txt,.md,.csv,.json,.html,text/*,application/pdf"
+              multiple
               hidden
             />
             <div class="mic-controls">
@@ -707,6 +713,7 @@
         <div class="modal-footer">
           <div class="modal-footer-left" id="editModalExtraActions">
             <button type="button" id="btnModalReadAloud" class="btn-secondary">🔊 Read</button>
+            <button type="button" id="btnModalDeleteNote" class="btn-secondary danger-outline">🗑️ Delete</button>
           </div>
           <div class="modal-footer-right">
             <button type="button" id="btnCancelNoteModal" class="btn-secondary">Cancel</button>

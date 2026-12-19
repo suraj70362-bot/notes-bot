@@ -794,6 +794,16 @@
                   moveRow.appendChild(mv);
                 })(statuses[m]);
               }
+              var delK = document.createElement('button');
+              delK.type = 'button';
+              delK.className = 'mini-action-btn danger';
+              delK.textContent = '🗑️';
+              delK.title = 'Delete note';
+              delK.setAttribute('aria-label', 'Delete ' + note.title);
+              delK.addEventListener('click', function () {
+                appApi.requestDeleteNote(note);
+              });
+              moveRow.appendChild(delK);
               card.appendChild(moveRow);
               col.appendChild(card);
             })(colNotes[i]);
@@ -1548,11 +1558,14 @@
                 st.geminiLanguage = restored.settings.geminiLanguage;
                 st.libraryView = restored.settings.libraryView;
                 st.activeSourceIds = [];
+                st.chatHistory = [];
+                localUi.graphSelectedId = null;
+                localUi.quizQuestions = [];
+                localUi.quizAnswers = {};
+                el.mapNodePreview.classList.add('hidden');
                 appApi.applyTheme(st.theme);
                 appApi.persistState();
-                appApi.refreshCountsAndViews();
-                renderStudyTab();
-                renderActiveSourcesBar();
+                appApi.refreshAllViews({ refreshChat: true });
                 appApi.showToast('Workspace restored (' + restored.notes.length + ' notes)', 'success');
               }
             });
@@ -1652,7 +1665,7 @@
             st.flashcards = (st.flashcards || []).filter(function (x) { return x.id !== c.id; });
             appApi.persistState();
             rebuildDeckOrder(false);
-            renderStudyTab();
+            appApi.refreshAllViews();
             appApi.showToast('Flashcard deleted', 'info');
           }
         });
@@ -1688,7 +1701,7 @@
         appApi.persistState();
         el.cardEditModalBackdrop.classList.add('hidden');
         rebuildDeckOrder(true);
-        renderStudyTab();
+        appApi.refreshAllViews();
         appApi.showToast('Flashcard saved', 'success');
       });
 
@@ -1864,6 +1877,44 @@
       });
     }
 
+    function refreshAll(options) {
+      var opts = options || {};
+      renderActiveSourcesBar();
+      if (el.sourcesModalBackdrop && !el.sourcesModalBackdrop.classList.contains('hidden')) {
+        openSourcesModal();
+      }
+      refreshDueBadges();
+      syncStudyNoteDropdown();
+      rebuildDeckOrder(true);
+      renderStudyTab();
+      renderCustomLibraryView();
+
+      if (opts.deletedNoteId && localUi.graphSelectedId === opts.deletedNoteId) {
+        localUi.graphSelectedId = null;
+        el.mapNodePreview.classList.add('hidden');
+      } else if (localUi.graphSelectedId && !appApi.getNoteById(localUi.graphSelectedId)) {
+        localUi.graphSelectedId = null;
+        el.mapNodePreview.classList.add('hidden');
+      } else if (localUi.graphSelectedId && appApi.getActiveTab() === 'map') {
+        showMapPreview(localUi.graphSelectedId);
+      }
+      populateMapTagFilter();
+      if (appApi.getActiveTab() === 'map') {
+        renderGraphMap();
+      }
+
+      var noteBackdrop = document.getElementById('noteModalBackdrop');
+      if (noteBackdrop && !noteBackdrop.classList.contains('hidden')) {
+        var editingId = document.getElementById('editNoteId').value;
+        var editingNote = editingId ? appApi.getNoteById(editingId) : null;
+        populateSplitRefSelect(editingNote);
+        if (editingNote) {
+          var backlinks = T.findBacklinks(getState().notes, editingNote);
+          el.noteBacklinksSection.classList.toggle('hidden', backlinks.length === 0);
+        }
+      }
+    }
+
     renderTemplatePills();
     renderColorSwatches();
     bindFeatureEvents();
@@ -1876,11 +1927,9 @@
         else if (tabName === 'map') renderGraphMap();
         else if (tabName === 'library') renderCustomLibraryView();
       },
+      refreshAll: refreshAll,
       onNotesChanged: function () {
-        renderActiveSourcesBar();
-        refreshDueBadges();
-        if (appApi.getActiveTab() === 'study') renderStudyTab();
-        else if (appApi.getActiveTab() === 'map') renderGraphMap();
+        refreshAll({});
       },
       renderCustomLibraryView: renderCustomLibraryView,
       onOpenNoteModal: onOpenNoteModal,
