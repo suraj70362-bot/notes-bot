@@ -406,6 +406,9 @@
           <button type="button" id="btnRestoreJson" class="btn-secondary">📂 Restore JSON</button>
           <input type="file" id="backupRestoreInput" accept=".json,application/json" hidden />
         </div>
+
+        <div class="folder-bar-wrap" aria-label="Note folders">
+          <div class="folder-bar" id="folderBar" role="group" aria-label="Filter notes by folder"></div>
         </div>
 
         <div class="library-filters">
@@ -428,6 +431,7 @@
             <thead>
               <tr>
                 <th><button type="button" class="th-sort-btn" data-sort="title">Title</button></th>
+                <th><button type="button" class="th-sort-btn" data-sort="folder">Folder</button></th>
                 <th><button type="button" class="th-sort-btn" data-sort="category">Category</button></th>
                 <th><button type="button" class="th-sort-btn" data-sort="status">Status</button></th>
                 <th><button type="button" class="th-sort-btn" data-sort="due">Due</button></th>
@@ -621,7 +625,7 @@
           </div>
         </div>
 
-        <div class="form-row form-row-3">
+        <div class="form-row">
           <div class="form-group">
             <label for="noteCategorySelect">Category</label>
             <select id="noteCategorySelect" class="form-control">
@@ -633,6 +637,15 @@
               <option value="Ideas">Ideas</option>
             </select>
           </div>
+          <div class="form-group">
+            <label for="noteFolderSelect">Folder</label>
+            <select id="noteFolderSelect" class="form-control">
+              <option value="">Unfiled</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
           <div class="form-group">
             <label for="noteStatusSelect">Study Status</label>
             <select id="noteStatusSelect" class="form-control">
@@ -959,6 +972,49 @@
           <button type="submit" class="btn-primary">Save Card</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Create Folder Modal -->
+  <div class="modal-backdrop hidden" id="folderModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="folderModalTitle">Create New Folder</h2>
+        <button type="button" class="icon-btn" id="btnCloseFolderModal" aria-label="Close create folder dialog">×</button>
+      </div>
+      <form id="folderCreateForm" class="modal-body">
+        <div class="form-group">
+          <label for="folderNameInput">Folder Name</label>
+          <input type="text" id="folderNameInput" class="form-control" maxlength="40" placeholder="e.g. Physics, Exam 2026, हिंदी नोट्स" required />
+        </div>
+        <div class="form-group">
+          <label>Soft Accent Color (Optional)</label>
+          <div class="color-swatches" id="folderColorSwatches" role="group" aria-label="Folder color"></div>
+        </div>
+        <div class="modal-footer modal-footer-end">
+          <button type="button" id="btnCancelFolderModal" class="btn-secondary">Cancel</button>
+          <button type="submit" id="btnSaveFolderModal" class="btn-primary">Create Folder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Folder Choice Modal -->
+  <div class="modal-backdrop hidden" id="folderDeleteModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="folderDeleteTitle">
+    <div class="modal-card modal-card-sm">
+      <div class="modal-header">
+        <h2 id="folderDeleteTitle">Remove Folder</h2>
+        <button type="button" class="icon-btn" id="btnCloseFolderDeleteModal" aria-label="Close remove folder dialog">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="folderDeleteMessage" class="confirm-message"></p>
+        <div class="confirm-preview hidden" id="folderDeletePreview"></div>
+      </div>
+      <div class="modal-footer modal-footer-wrap" id="folderDeleteActions">
+        <button type="button" id="btnCancelFolderDelete" class="btn-secondary">Cancel</button>
+        <button type="button" id="btnFolderDeleteKeepNotes" class="btn-primary">Keep Notes (Move to Unfiled)</button>
+        <button type="button" id="btnFolderDeleteWithNotes" class="btn-danger">Delete Folder &amp; Notes</button>
+      </div>
     </div>
   </div>
 

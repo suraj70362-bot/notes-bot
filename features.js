@@ -1,6 +1,38 @@
 (function (global) {
   'use strict';
 
+  function sanitizeRestoredFolder(f) {
+    var now = Date.now();
+    var validColors = ['none', 'indigo', 'sage', 'amber', 'rose', 'sky', 'violet'];
+    var name = String((f && f.name) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!name) return null;
+    var color = validColors.indexOf(f && f.color) !== -1 ? f.color : 'none';
+    return {
+      id: String((f && f.id) || ('fld-' + now + '-' + Math.random().toString(36).slice(2, 6))),
+      name: name,
+      color: color,
+      createdAt: Number(f && f.createdAt) || now
+    };
+  }
+
+  function sanitizeRestoredFolders(list) {
+    if (!Array.isArray(list)) return [];
+    var seenNames = {};
+    var seenIds = {};
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var clean = sanitizeRestoredFolder(list[i]);
+      if (!clean) continue;
+      var lower = clean.name.toLowerCase();
+      if (seenNames[lower]) continue;
+      if (seenIds[clean.id]) clean.id = 'fld-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      seenNames[lower] = true;
+      seenIds[clean.id] = true;
+      out.push(clean);
+    }
+    return out;
+  }
+
   function sanitizeRestoredNote(n) {
     var now = Date.now();
     var validColors = ['none', 'indigo', 'sage', 'amber', 'rose', 'sky', 'violet'];
@@ -12,6 +44,7 @@
       title: String(n.title || 'Untitled Note').slice(0, 140),
       body: String(n.body || ''),
       category: String(n.category || 'General'),
+      folderId: n.folderId ? String(n.folderId) : null,
       tags: Array.isArray(n.tags) ? n.tags.map(String) : [],
       color: color,
       studyStatus: status,
@@ -41,11 +74,20 @@
 
   function buildWorkspaceBackup(state) {
     var st = state || {};
-    var cleanNotes = (Array.isArray(st.notes) ? st.notes : []).map(sanitizeRestoredNote);
+    var cleanFolders = sanitizeRestoredFolders(st.folders);
+    var folderIds = {};
+    for (var f = 0; f < cleanFolders.length; f++) {
+      folderIds[cleanFolders[f].id] = true;
+    }
+    var cleanNotes = (Array.isArray(st.notes) ? st.notes : []).map(function (n) {
+      var sn = sanitizeRestoredNote(n);
+      if (sn.folderId && !folderIds[sn.folderId]) sn.folderId = null;
+      return sn;
+    });
     var cleanCards = (Array.isArray(st.flashcards) ? st.flashcards : []).map(sanitizeRestoredCard);
     return {
       app: 'NotesBot',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       settings: {
         theme: st.theme === 'dark' ? 'dark' : 'light',
@@ -56,6 +98,7 @@
         geminiLanguage: st.geminiLanguage || 'auto',
         libraryView: st.libraryView || 'cards'
       },
+      folders: cleanFolders,
       notes: cleanNotes,
       flashcards: cleanCards
     };
@@ -71,9 +114,19 @@
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.notes)) {
       throw new Error('Backup JSON is missing the "notes" array.');
     }
+    var folders = sanitizeRestoredFolders(parsed.folders);
+    var folderMap = {};
+    for (var f = 0; f < folders.length; f++) {
+      folderMap[folders[f].id] = true;
+    }
+
     var notes = parsed.notes
       .filter(function (n) { return n && (n.body !== undefined || n.title !== undefined); })
-      .map(sanitizeRestoredNote);
+      .map(function (n) {
+        var sn = sanitizeRestoredNote(n);
+        sn.folderId = sn.folderId && folderMap[sn.folderId] ? sn.folderId : null;
+        return sn;
+      });
 
     var flashcards = Array.isArray(parsed.flashcards)
       ? parsed.flashcards
@@ -83,6 +136,7 @@
 
     var s = parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {};
     return {
+      folders: folders,
       notes: notes,
       flashcards: flashcards,
       settings: {
@@ -124,7 +178,9 @@
       graphPanX: 0,
       graphPanY: 0,
       graphSelectedId: null,
-      draggedNoteId: null
+      draggedNoteId: null,
+      folderModalColor: 'indigo',
+      pendingDeleteFolderId: null
     };
 
     var el = {
@@ -149,6 +205,7 @@
       btnBackupJson: document.getElementById('btnBackupJson'),
       btnRestoreJson: document.getElementById('btnRestoreJson'),
       backupRestoreInput: document.getElementById('backupRestoreInput'),
+      folderBar: document.getElementById('folderBar'),
       notesGrid: document.getElementById('notesGrid'),
       notesTableWrap: document.getElementById('notesTableWrap'),
       notesTable: document.getElementById('notesTable'),
@@ -255,6 +312,22 @@
       cardFrontInput: document.getElementById('cardFrontInput'),
       cardBackInput: document.getElementById('cardBackInput'),
       btnCancelCardModal: document.getElementById('btnCancelCardModal'),
+
+      folderModalBackdrop: document.getElementById('folderModalBackdrop'),
+      btnCloseFolderModal: document.getElementById('btnCloseFolderModal'),
+      folderCreateForm: document.getElementById('folderCreateForm'),
+      folderNameInput: document.getElementById('folderNameInput'),
+      folderColorSwatches: document.getElementById('folderColorSwatches'),
+      btnCancelFolderModal: document.getElementById('btnCancelFolderModal'),
+
+      folderDeleteModalBackdrop: document.getElementById('folderDeleteModalBackdrop'),
+      folderDeleteTitle: document.getElementById('folderDeleteTitle'),
+      btnCloseFolderDeleteModal: document.getElementById('btnCloseFolderDeleteModal'),
+      folderDeleteMessage: document.getElementById('folderDeleteMessage'),
+      folderDeletePreview: document.getElementById('folderDeletePreview'),
+      btnCancelFolderDelete: document.getElementById('btnCancelFolderDelete'),
+      btnFolderDeleteKeepNotes: document.getElementById('btnFolderDeleteKeepNotes'),
+      btnFolderDeleteWithNotes: document.getElementById('btnFolderDeleteWithNotes'),
 
       printArea: document.getElementById('printArea')
     };
@@ -608,6 +681,186 @@
       }
     }
 
+    // ---------- Folder Bar & Modals ----------
+    function renderFolderColorSwatches() {
+      if (!el.folderColorSwatches) return;
+      el.folderColorSwatches.innerHTML = '';
+      for (var i = 0; i < T.NOTE_COLORS.length; i++) {
+        (function (c) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'swatch-btn swatch-' + c.id + (localUi.folderModalColor === c.id ? ' active' : '');
+          btn.setAttribute('data-color', c.id);
+          btn.title = c.label;
+          btn.setAttribute('aria-label', 'Folder color ' + c.label);
+          btn.addEventListener('click', function () {
+            localUi.folderModalColor = c.id;
+            var allBtns = el.folderColorSwatches.querySelectorAll('.swatch-btn');
+            for (var k = 0; k < allBtns.length; k++) {
+              allBtns[k].classList.toggle('active', allBtns[k].getAttribute('data-color') === c.id);
+            }
+          });
+          el.folderColorSwatches.appendChild(btn);
+        })(T.NOTE_COLORS[i]);
+      }
+    }
+
+    function openCreateFolderModal() {
+      localUi.folderModalColor = 'indigo';
+      el.folderNameInput.value = '';
+      renderFolderColorSwatches();
+      el.folderModalBackdrop.classList.remove('hidden');
+      setTimeout(function () {
+        el.folderNameInput.focus();
+      }, 30);
+    }
+
+    function closeCreateFolderModal() {
+      el.folderModalBackdrop.classList.add('hidden');
+    }
+
+    function openFolderDeleteModal(folderId) {
+      var folder = appApi.getFolderById(folderId);
+      if (!folder) return;
+      localUi.pendingDeleteFolderId = folderId;
+      var notes = (getState().notes || []).filter(function (n) { return n.folderId === folderId; });
+      el.folderDeleteTitle.textContent = 'Remove Folder';
+
+      if (!notes.length) {
+        el.folderDeleteMessage.textContent = 'Remove empty folder "' + folder.name + '"?';
+        el.folderDeletePreview.classList.add('hidden');
+        el.folderDeletePreview.textContent = '';
+        el.btnFolderDeleteKeepNotes.classList.add('hidden');
+        el.btnFolderDeleteWithNotes.textContent = 'Remove Folder';
+      } else {
+        el.folderDeleteMessage.textContent =
+          'Folder "' + folder.name + '" has ' + notes.length + ' note(s). Keep those notes as Unfiled or delete them together?';
+        el.folderDeletePreview.textContent = notes.slice(0, 3).map(function (n) { return '• ' + n.title; }).join('\n') +
+          (notes.length > 3 ? '\n…and ' + (notes.length - 3) + ' more' : '');
+        el.folderDeletePreview.classList.remove('hidden');
+        el.btnFolderDeleteKeepNotes.classList.remove('hidden');
+        el.btnFolderDeleteKeepNotes.textContent = 'Keep Notes (Move to Unfiled)';
+        el.btnFolderDeleteWithNotes.textContent = 'Delete Folder & ' + notes.length + ' Note' + (notes.length === 1 ? '' : 's');
+      }
+
+      el.folderDeleteModalBackdrop.classList.remove('hidden');
+      setTimeout(function () {
+        if (notes.length) el.btnFolderDeleteKeepNotes.focus();
+        else el.btnFolderDeleteWithNotes.focus();
+      }, 30);
+    }
+
+    function closeFolderDeleteModal() {
+      el.folderDeleteModalBackdrop.classList.add('hidden');
+      localUi.pendingDeleteFolderId = null;
+    }
+
+    function renderFolderBar() {
+      if (!el.folderBar) return;
+      var st = getState();
+      var folders = Array.isArray(st.folders) ? st.folders : [];
+      var notes = Array.isArray(st.notes) ? st.notes : [];
+      var activeId = st.activeFolderId || 'all';
+
+      var folderCounts = {};
+      var unfiledCount = 0;
+      for (var i = 0; i < notes.length; i++) {
+        var fid = notes[i].folderId;
+        if (fid && appApi.getFolderById(fid)) {
+          folderCounts[fid] = (folderCounts[fid] || 0) + 1;
+        } else {
+          unfiledCount += 1;
+        }
+      }
+
+      el.folderBar.innerHTML = '';
+
+      function appendFolderPill(opts) {
+        var wrap = document.createElement('div');
+        wrap.className = 'folder-pill-item' + (opts.active ? ' active' : '');
+
+        var mainBtn = document.createElement('button');
+        mainBtn.type = 'button';
+        mainBtn.className = 'folder-pill-btn' + (opts.removable ? ' has-remove' : '');
+        mainBtn.setAttribute('aria-pressed', String(Boolean(opts.active)));
+
+        if (opts.color && opts.color !== 'none') {
+          var dot = document.createElement('span');
+          dot.className = 'folder-dot swatch-' + opts.color;
+          dot.setAttribute('aria-hidden', 'true');
+          mainBtn.appendChild(dot);
+        }
+
+        var nameSpan = document.createElement('span');
+        nameSpan.textContent = opts.label;
+        var countSpan = document.createElement('span');
+        countSpan.className = 'folder-pill-count';
+        countSpan.textContent = '(' + opts.count + ')';
+        mainBtn.appendChild(nameSpan);
+        mainBtn.appendChild(countSpan);
+
+        mainBtn.addEventListener('click', function () {
+          appApi.setActiveFolder(opts.id);
+        });
+        wrap.appendChild(mainBtn);
+
+        if (opts.removable) {
+          var rmBtn = document.createElement('button');
+          rmBtn.type = 'button';
+          rmBtn.className = 'folder-remove-btn';
+          rmBtn.textContent = '×';
+          rmBtn.title = 'Remove folder ' + opts.label;
+          rmBtn.setAttribute('aria-label', 'Remove folder ' + opts.label);
+          rmBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            openFolderDeleteModal(opts.id);
+          });
+          wrap.appendChild(rmBtn);
+        }
+
+        el.folderBar.appendChild(wrap);
+      }
+
+      appendFolderPill({
+        id: 'all',
+        label: 'All',
+        count: notes.length,
+        active: activeId === 'all',
+        removable: false
+      });
+
+      if (unfiledCount > 0 || activeId === 'unfiled') {
+        appendFolderPill({
+          id: 'unfiled',
+          label: 'Unfiled',
+          count: unfiledCount,
+          active: activeId === 'unfiled',
+          removable: false
+        });
+      }
+
+      for (var f = 0; f < folders.length; f++) {
+        var fld = folders[f];
+        appendFolderPill({
+          id: fld.id,
+          label: fld.name,
+          count: folderCounts[fld.id] || 0,
+          color: fld.color,
+          active: activeId === fld.id,
+          removable: true
+        });
+      }
+
+      var addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.id = 'btnNewFolder';
+      addBtn.className = 'folder-add-btn';
+      addBtn.textContent = '+ Folder';
+      addBtn.title = 'Create a new folder';
+      addBtn.addEventListener('click', openCreateFolderModal);
+      el.folderBar.appendChild(addBtn);
+    }
+
     // ---------- Library Views (Cards, Table, Kanban) ----------
     function setLibraryView(mode) {
       var st = getState();
@@ -617,6 +870,7 @@
     }
 
     function renderCustomLibraryView() {
+      renderFolderBar();
       var st = getState();
       var view = st.libraryView || 'cards';
 
@@ -643,10 +897,15 @@
     }
 
     function renderTableView(notes) {
+      function getFolderSortName(n) {
+        var fld = n && n.folderId ? appApi.getFolderById(n.folderId) : null;
+        return fld ? fld.name : 'Unfiled';
+      }
       var sorted = notes.slice().sort(function (a, b) {
         var col = localUi.tableSortCol;
         var dir = localUi.tableSortAsc ? 1 : -1;
         if (col === 'title') return dir * a.title.localeCompare(b.title);
+        if (col === 'folder') return dir * getFolderSortName(a).localeCompare(getFolderSortName(b));
         if (col === 'category') return dir * (a.category || '').localeCompare(b.category || '');
         if (col === 'status') return dir * (a.studyStatus || 'to-study').localeCompare(b.studyStatus || 'to-study');
         if (col === 'due') return dir * (getDueCountForNote(a.id) - getDueCountForNote(b.id));
@@ -665,6 +924,9 @@
           titleBtn.textContent = (note.pinned ? '📌 ' : '') + note.title;
           titleBtn.addEventListener('click', function () { appApi.openNoteModal(note); });
           tdTitle.appendChild(titleBtn);
+
+          var tdFolder = document.createElement('td');
+          tdFolder.appendChild(appApi.createFolderQuickPicker(note));
 
           var tdCat = document.createElement('td');
           tdCat.textContent = note.category || 'General';
@@ -704,6 +966,7 @@
           tdAct.appendChild(actWrap);
 
           tr.appendChild(tdTitle);
+          tr.appendChild(tdFolder);
           tr.appendChild(tdCat);
           tr.appendChild(tdStatus);
           tr.appendChild(tdDue);
@@ -717,6 +980,7 @@
     function renderKanbanView(notes) {
       el.notesKanbanBoard.innerHTML = '';
       var statuses = T.NOTE_STATUSES;
+      var hasFolders = appApi.getFolders().length > 0;
 
       for (var s = 0; s < statuses.length; s++) {
         (function (stObj) {
@@ -777,6 +1041,13 @@
               snip.className = 'kanban-card-snippet';
               snip.textContent = String(note.body || '').replace(/\s+/g, ' ').slice(0, 90) + (note.body.length > 90 ? '…' : '');
               card.appendChild(snip);
+
+              if (hasFolders || note.folderId) {
+                var kFolderRow = document.createElement('div');
+                kFolderRow.className = 'kanban-folder-row';
+                kFolderRow.appendChild(appApi.createFolderQuickPicker(note));
+                card.appendChild(kFolderRow);
+              }
 
               var moveRow = document.createElement('div');
               moveRow.className = 'kanban-move-row';
@@ -1548,6 +1819,8 @@
               confirmText: 'Restore Backup',
               onConfirm: function () {
                 var st = getState();
+                st.folders = restored.folders;
+                st.activeFolderId = 'all';
                 st.notes = restored.notes;
                 st.flashcards = restored.flashcards;
                 st.theme = restored.settings.theme;
@@ -1865,11 +2138,57 @@
         appApi.showToast('Podcast script saved to Notes Library!', 'success');
       });
 
+      // Folder Create & Delete Modals
+      el.btnCloseFolderModal.addEventListener('click', closeCreateFolderModal);
+      el.btnCancelFolderModal.addEventListener('click', closeCreateFolderModal);
+      el.folderCreateForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var res = appApi.createFolder(el.folderNameInput.value, localUi.folderModalColor);
+        if (!res.ok) {
+          appApi.showToast(res.error || 'Could not create folder.', 'warning');
+          el.folderNameInput.focus();
+          return;
+        }
+        closeCreateFolderModal();
+        appApi.showToast('Folder "' + res.folder.name + '" created', 'success');
+      });
+
+      el.btnCloseFolderDeleteModal.addEventListener('click', closeFolderDeleteModal);
+      el.btnCancelFolderDelete.addEventListener('click', closeFolderDeleteModal);
+      el.btnFolderDeleteKeepNotes.addEventListener('click', function () {
+        var fid = localUi.pendingDeleteFolderId;
+        closeFolderDeleteModal();
+        if (!fid) return;
+        var res = appApi.deleteFolder(fid, 'unfile');
+        if (res.ok) {
+          var movedMsg = res.movedNoteIds.length
+            ? (' (' + res.movedNoteIds.length + ' note' + (res.movedNoteIds.length === 1 ? '' : 's') + ' moved to Unfiled)')
+            : '';
+          appApi.showToast('Removed folder "' + res.removedFolder.name + '"' + movedMsg, 'success');
+        }
+      });
+      el.btnFolderDeleteWithNotes.addEventListener('click', function () {
+        var fid = localUi.pendingDeleteFolderId;
+        closeFolderDeleteModal();
+        if (!fid) return;
+        var folderNotes = (getState().notes || []).filter(function (n) { return n.folderId === fid; });
+        var mode = folderNotes.length ? 'delete-notes' : 'unfile';
+        var res = appApi.deleteFolder(fid, mode);
+        if (res.ok) {
+          var msg = res.removedNoteIds.length
+            ? 'Deleted folder "' + res.removedFolder.name + '" & ' + res.removedNoteIds.length + ' note(s)'
+            : 'Removed folder "' + res.removedFolder.name + '"';
+          appApi.showToast(msg, 'success');
+        }
+      });
+
       // Close new modals on backdrop click
       [
         { el: el.sourcesModalBackdrop, close: closeSourcesModal },
         { el: el.podcastModalBackdrop, close: closePodcastModal },
-        { el: el.cardEditModalBackdrop, close: function () { el.cardEditModalBackdrop.classList.add('hidden'); } }
+        { el: el.cardEditModalBackdrop, close: function () { el.cardEditModalBackdrop.classList.add('hidden'); } },
+        { el: el.folderModalBackdrop, close: closeCreateFolderModal },
+        { el: el.folderDeleteModalBackdrop, close: closeFolderDeleteModal }
       ].forEach(function (item) {
         item.el.addEventListener('click', function (ev) {
           if (ev.target === item.el) item.close();
@@ -1948,6 +2267,14 @@
       generateFlashcardsForNote: generateFlashcardsForSelectedNote,
       generateQuizForNote: generateQuizForSelectedNote,
       closeExtraModalsOnEscape: function () {
+        if (el.folderDeleteModalBackdrop && !el.folderDeleteModalBackdrop.classList.contains('hidden')) {
+          closeFolderDeleteModal();
+          return true;
+        }
+        if (el.folderModalBackdrop && !el.folderModalBackdrop.classList.contains('hidden')) {
+          closeCreateFolderModal();
+          return true;
+        }
         if (!el.cardEditModalBackdrop.classList.contains('hidden')) {
           el.cardEditModalBackdrop.classList.add('hidden');
           return true;

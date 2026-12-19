@@ -17,11 +17,12 @@ An offline-first, eye-comfort, mobile-friendly **Notes Bot** built with pure HTM
 - **Instant Auto-Refresh on Delete:** Deleting a note (from Library Cards, Table, Kanban, Editor modal, or Bot chat) or deleting a flashcard synchronously refreshes all views, active sources, linked flashcards/due counts, chat cards, and the Graph Map with zero reload needed.
 - **Optional Voice Dictation:** `EN` / `HI` toggle with `SpeechRecognition` and graceful fallback notice.
 
-### 2. Library Tab (Cards • Table • Kanban)
-- **Views:** Switch cleanly between **Cards**, **Table** (sortable by Title, Category, Status, Due Cards, Updated), and **Kanban** (`To Study`, `Studying`, `Mastered` with tap move buttons & desktop drag-and-drop).
+### 2. Library Tab (Folders • Cards • Table • Kanban)
+- **Easy Folders:** Organize notes with custom color-coded folder pills (`All`, `Unfiled`, `+ Folder`). Filter Cards, Table, or Kanban with a single tap, pre-assign new notes (including notes created in the Bot tab while a folder is selected), move notes via quick folder badges or the Note Editor dropdown, and remove any folder using its **`×`** cross button (empty confirm, or choose **Keep Notes (Move to Unfiled)** vs **Delete Folder & Notes**).
+- **Views:** Switch cleanly between **Cards**, **Table** (sortable by Title, Folder, Category, Status, Due Cards, Updated), and **Kanban** (`To Study`, `Studying`, `Mastered` with tap move buttons & desktop drag-and-drop).
 - **Templates & Colors:** Create notes from 6 templates (*Exam Revision Notes*, *Meeting Notes*, *Daily Planner*, *Cornell Study Notes*, *Project Tracker*, *Simple Hindi Topic Notes*) and pick calm color labels.
 - **Split-View & Wiki-Links:** Insert `[[Note Title]]` links, view **Backlinks**, and toggle **Split Reference** in the editor to view uploaded raw source text or another note side-by-side.
-- **Export, Print/PDF & Workspace Backup:** Export individual or filtered notes as `.txt` or `.md`, open **Print / PDF** (`@media print`), or export/import full **JSON Backup / Restore** (explicitly excluding any Gemini API key).
+- **Export, Print/PDF & Workspace Backup:** Export individual or filtered notes as `.txt` or `.md`, open **Print / PDF** (`@media print`), or export/import full **JSON Backup / Restore** (preserving folders and note assignments while explicitly excluding any Gemini API key).
 
 ### 3. Study Tab (SM-2 Flashcards & MCQ Quiz)
 - **Due Today Badge:** Shows how many flashcards are scheduled for review today.

@@ -1184,6 +1184,141 @@
     };
   }
 
+  var VALID_FOLDER_COLORS = ['none', 'indigo', 'sage', 'amber', 'rose', 'sky', 'violet'];
+
+  function normalizeFolderName(raw) {
+    return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+  }
+
+  function sanitizeFolders(list) {
+    if (!Array.isArray(list)) return [];
+    var seenIds = {};
+    var seenNames = {};
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      var name = normalizeFolderName(item.name);
+      if (!name) continue;
+      var lower = name.toLowerCase();
+      if (seenNames[lower]) continue;
+      var id = String(item.id || createId('fld'));
+      if (seenIds[id]) id = createId('fld');
+      seenIds[id] = true;
+      seenNames[lower] = true;
+      var color = VALID_FOLDER_COLORS.indexOf(item.color) !== -1 ? item.color : 'none';
+      out.push({
+        id: id,
+        name: name,
+        color: color,
+        createdAt: Number(item.createdAt) || Date.now()
+      });
+    }
+    return out;
+  }
+
+  function createFolderInList(folders, rawName, color) {
+    var list = Array.isArray(folders) ? folders.slice() : [];
+    var cleanName = normalizeFolderName(rawName);
+    if (!cleanName) {
+      return { ok: false, error: 'Please enter a folder name.' };
+    }
+    var lower = cleanName.toLowerCase();
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].name || '').toLowerCase() === lower) {
+        return { ok: false, error: 'A folder named "' + list[i].name + '" already exists.' };
+      }
+    }
+    var validColor = VALID_FOLDER_COLORS.indexOf(color) !== -1 ? color : 'none';
+    var folder = {
+      id: createId('fld'),
+      name: cleanName,
+      color: validColor,
+      createdAt: Date.now()
+    };
+    list.push(folder);
+    return { ok: true, folder: folder, folders: list };
+  }
+
+  function deleteFolderFromState(stateObj, folderId, mode) {
+    var st = stateObj || {};
+    var folders = Array.isArray(st.folders) ? st.folders : [];
+    var idx = -1;
+    for (var i = 0; i < folders.length; i++) {
+      if (folders[i].id === folderId) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx === -1) {
+      return { ok: false, removedFolder: null, removedNoteIds: [], movedNoteIds: [] };
+    }
+    var removedFolder = folders.splice(idx, 1)[0];
+    var actionMode = mode === 'delete-notes' ? 'delete-notes' : 'unfile';
+    var removedNoteIds = [];
+    var movedNoteIds = [];
+    var notes = Array.isArray(st.notes) ? st.notes : [];
+
+    if (actionMode === 'delete-notes') {
+      var remainingNotes = [];
+      var removedLookup = {};
+      for (var n = 0; n < notes.length; n++) {
+        if (notes[n].folderId === folderId) {
+          removedNoteIds.push(notes[n].id);
+          removedLookup[notes[n].id] = true;
+        } else {
+          remainingNotes.push(notes[n]);
+        }
+      }
+      st.notes = remainingNotes;
+
+      if (Array.isArray(st.activeSourceIds)) {
+        st.activeSourceIds = st.activeSourceIds.filter(function (sid) { return !removedLookup[sid]; });
+      }
+      if (Array.isArray(st.flashcards)) {
+        st.flashcards = st.flashcards.filter(function (fc) { return !removedLookup[fc.noteId]; });
+      }
+      if (Array.isArray(st.chatHistory)) {
+        for (var c = 0; c < st.chatHistory.length; c++) {
+          var entry = st.chatHistory[c];
+          if (entry && Array.isArray(entry.noteIds)) {
+            var nextIds = [];
+            var nextSnaps = [];
+            for (var k = 0; k < entry.noteIds.length; k++) {
+              if (!removedLookup[entry.noteIds[k]]) {
+                nextIds.push(entry.noteIds[k]);
+                if (entry.snapshots && entry.snapshots[k]) {
+                  nextSnaps.push(entry.snapshots[k]);
+                }
+              }
+            }
+            entry.noteIds = nextIds;
+            entry.snapshots = nextSnaps;
+          }
+        }
+      }
+    } else {
+      for (var u = 0; u < notes.length; u++) {
+        if (notes[u].folderId === folderId) {
+          notes[u].folderId = null;
+          movedNoteIds.push(notes[u].id);
+        }
+      }
+    }
+
+    if (st.activeFolderId === folderId) {
+      st.activeFolderId = 'all';
+    }
+
+    return {
+      ok: true,
+      mode: actionMode,
+      removedFolder: removedFolder,
+      removedNoteIds: removedNoteIds,
+      movedNoteIds: movedNoteIds
+    };
+  }
+
   // Browser UI Bootstrap
   if (typeof document !== 'undefined' && typeof window !== 'undefined') {
     var state = loadInitialState();
@@ -1297,6 +1432,7 @@
       editNoteId: document.getElementById('editNoteId'),
       noteTitleInput: document.getElementById('noteTitleInput'),
       noteCategorySelect: document.getElementById('noteCategorySelect'),
+      noteFolderSelect: document.getElementById('noteFolderSelect'),
       noteTagsInput: document.getElementById('noteTagsInput'),
       btnFormatInModal: document.getElementById('btnFormatInModal'),
       noteBodyInput: document.getElementById('noteBodyInput'),
@@ -1351,6 +1487,19 @@
         try {
           var parsed = JSON.parse(raw);
           if (parsed && Array.isArray(parsed.notes)) {
+            var folders = sanitizeFolders(parsed.folders);
+            var folderMap = {};
+            for (var f = 0; f < folders.length; f++) {
+              folderMap[folders[f].id] = true;
+            }
+            var migratedNotes = parsed.notes.map(function (n) {
+              if (!n || typeof n !== 'object') return n;
+              n.folderId = n.folderId && folderMap[n.folderId] ? String(n.folderId) : null;
+              return n;
+            });
+            var activeFld = parsed.activeFolderId === 'unfiled' || (parsed.activeFolderId && folderMap[parsed.activeFolderId])
+              ? parsed.activeFolderId
+              : 'all';
             return {
               initialized: true,
               theme: parsed.theme === 'dark' ? 'dark' : 'light',
@@ -1360,9 +1509,11 @@
               geminiModel: parsed.geminiModel || DEFAULT_GEMINI_MODEL,
               geminiLanguage: parsed.geminiLanguage || 'auto',
               libraryView: ['cards', 'table', 'kanban'].indexOf(parsed.libraryView) !== -1 ? parsed.libraryView : 'cards',
+              folders: folders,
+              activeFolderId: activeFld,
               activeSourceIds: Array.isArray(parsed.activeSourceIds) ? parsed.activeSourceIds : [],
               flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
-              notes: parsed.notes,
+              notes: migratedNotes,
               chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory.slice(-MAX_CHAT_HISTORY) : []
             };
           }
@@ -1380,9 +1531,11 @@
         geminiModel: DEFAULT_GEMINI_MODEL,
         geminiLanguage: 'auto',
         libraryView: 'cards',
+        folders: [],
+        activeFolderId: 'all',
         activeSourceIds: [],
         flashcards: [],
-        notes: getSampleNotes(),
+        notes: getSampleNotes().map(function (n) { n.folderId = null; return n; }),
         chatHistory: []
       };
       safeStorageSet(STORAGE_KEY, JSON.stringify(initial));
@@ -1399,6 +1552,8 @@
         geminiModel: state.geminiModel,
         geminiLanguage: state.geminiLanguage,
         libraryView: state.libraryView || 'cards',
+        folders: Array.isArray(state.folders) ? state.folders : [],
+        activeFolderId: state.activeFolderId || 'all',
         activeSourceIds: Array.isArray(state.activeSourceIds) ? state.activeSourceIds : [],
         flashcards: Array.isArray(state.flashcards) ? state.flashcards : [],
         notes: state.notes,
@@ -1488,6 +1643,153 @@
       return sorted[0] || null;
     }
 
+    function getFolderById(folderId) {
+      if (!folderId || !Array.isArray(state.folders)) return null;
+      for (var i = 0; i < state.folders.length; i++) {
+        if (state.folders[i].id === folderId) return state.folders[i];
+      }
+      return null;
+    }
+
+    function resolveDefaultFolderId(explicitFolderId) {
+      if (explicitFolderId !== undefined) {
+        return explicitFolderId && getFolderById(explicitFolderId) ? explicitFolderId : null;
+      }
+      if (
+        state.activeFolderId &&
+        state.activeFolderId !== 'all' &&
+        state.activeFolderId !== 'unfiled' &&
+        getFolderById(state.activeFolderId)
+      ) {
+        return state.activeFolderId;
+      }
+      return null;
+    }
+
+    function setActiveFolder(folderId) {
+      if (folderId === 'unfiled') {
+        state.activeFolderId = 'unfiled';
+      } else if (folderId && folderId !== 'all' && getFolderById(folderId)) {
+        state.activeFolderId = folderId;
+      } else {
+        state.activeFolderId = 'all';
+      }
+      persistState();
+      refreshCountsAndViews();
+    }
+
+    function createFolder(name, color) {
+      var res = createFolderInList(state.folders, name, color);
+      if (!res.ok) return res;
+      state.folders = res.folders;
+      state.activeFolderId = res.folder.id;
+      persistState();
+      refreshCountsAndViews();
+      if (dom.noteModalBackdrop && !dom.noteModalBackdrop.classList.contains('hidden')) {
+        populateNoteFolderSelect(dom.noteFolderSelect ? dom.noteFolderSelect.value : '');
+      }
+      return res;
+    }
+
+    function deleteFolder(folderId, mode) {
+      var res = deleteFolderFromState(state, folderId, mode);
+      if (!res.ok) return res;
+      if (res.mode === 'delete-notes' && res.removedNoteIds.length) {
+        var removedSet = {};
+        for (var i = 0; i < res.removedNoteIds.length; i++) {
+          removedSet[res.removedNoteIds[i]] = true;
+        }
+        ui.lastBotResultIds = (ui.lastBotResultIds || []).filter(function (rid) {
+          return !removedSet[rid];
+        });
+        if (ui.tts.noteId && removedSet[ui.tts.noteId]) {
+          stopSpeech();
+          ui.tts.noteId = null;
+          ui.tts.noteTitle = '';
+        }
+        if (dom.noteModalBackdrop && !dom.noteModalBackdrop.classList.contains('hidden') && removedSet[dom.editNoteId.value]) {
+          closeNoteModal();
+        }
+      }
+      if (dom.noteModalBackdrop && !dom.noteModalBackdrop.classList.contains('hidden')) {
+        var currentVal = dom.noteFolderSelect ? dom.noteFolderSelect.value : '';
+        populateNoteFolderSelect(currentVal === folderId ? '' : currentVal);
+      }
+      persistState();
+      refreshAllViews({
+        deletedNoteIds: res.removedNoteIds,
+        refreshChat: res.mode === 'delete-notes'
+      });
+      return res;
+    }
+
+    function populateNoteFolderSelect(selectedId) {
+      if (!dom.noteFolderSelect) return;
+      dom.noteFolderSelect.innerHTML = '';
+      var noneOpt = document.createElement('option');
+      noneOpt.value = '';
+      noneOpt.textContent = 'Unfiled';
+      dom.noteFolderSelect.appendChild(noneOpt);
+      var folders = Array.isArray(state.folders) ? state.folders : [];
+      for (var i = 0; i < folders.length; i++) {
+        var opt = document.createElement('option');
+        opt.value = folders[i].id;
+        opt.textContent = folders[i].name;
+        dom.noteFolderSelect.appendChild(opt);
+      }
+      dom.noteFolderSelect.value = selectedId && getFolderById(selectedId) ? selectedId : '';
+    }
+
+    function createFolderQuickPicker(note) {
+      var wrap = document.createElement('span');
+      wrap.className = 'badge-folder-wrap';
+      var folder = note.folderId ? getFolderById(note.folderId) : null;
+      if (folder && folder.color && folder.color !== 'none') {
+        var dot = document.createElement('span');
+        dot.className = 'folder-dot swatch-' + folder.color;
+        dot.setAttribute('aria-hidden', 'true');
+        wrap.appendChild(dot);
+      } else {
+        var icon = document.createElement('span');
+        icon.textContent = '📁';
+        icon.setAttribute('aria-hidden', 'true');
+        wrap.appendChild(icon);
+      }
+
+      var sel = document.createElement('select');
+      sel.className = 'folder-quick-select';
+      sel.setAttribute('aria-label', 'Folder for ' + (note.title || 'note'));
+      sel.title = 'Assign or move folder';
+
+      var unfiledOpt = document.createElement('option');
+      unfiledOpt.value = '';
+      unfiledOpt.textContent = 'Unfiled';
+      sel.appendChild(unfiledOpt);
+
+      var folders = Array.isArray(state.folders) ? state.folders : [];
+      for (var i = 0; i < folders.length; i++) {
+        var opt = document.createElement('option');
+        opt.value = folders[i].id;
+        opt.textContent = folders[i].name;
+        sel.appendChild(opt);
+      }
+
+      sel.value = folder ? folder.id : '';
+      sel.addEventListener('click', function (e) {
+        e.stopPropagation();
+      });
+      sel.addEventListener('change', function (e) {
+        e.stopPropagation();
+        var nextId = sel.value || null;
+        updateNote(note.id, { folderId: nextId });
+        var targetFolder = nextId ? getFolderById(nextId) : null;
+        showToast(targetFolder ? 'Moved to folder "' + targetFolder.name + '"' : 'Moved to Unfiled', 'info');
+      });
+
+      wrap.appendChild(sel);
+      return wrap;
+    }
+
     function createNote(fields) {
       var now = Date.now();
       var title = (fields.title || '').trim() || generateTitleFromText(fields.body);
@@ -1498,6 +1800,7 @@
         title: title,
         body: String(fields.body || '').trim(),
         category: category,
+        folderId: resolveDefaultFolderId(fields.folderId),
         tags: tags,
         color: fields.color || 'none',
         studyStatus: fields.studyStatus || 'to-study',
@@ -1524,6 +1827,9 @@
       }
       if (typeof fields.category === 'string') {
         note.category = fields.category;
+      }
+      if (fields.folderId !== undefined) {
+        note.folderId = fields.folderId && getFolderById(fields.folderId) ? fields.folderId : null;
       }
       if (Array.isArray(fields.tags)) {
         note.tags = fields.tags;
@@ -1920,6 +2226,12 @@
       dom.editNoteId.value = isEdit ? note.id : '';
       dom.noteTitleInput.value = isEdit ? note.title : '';
       dom.noteCategorySelect.value = isEdit && CATEGORIES.indexOf(note.category) !== -1 ? note.category : 'General';
+      var defaultFld = isEdit
+        ? (note.folderId && getFolderById(note.folderId) ? note.folderId : '')
+        : (state.activeFolderId && state.activeFolderId !== 'all' && state.activeFolderId !== 'unfiled' && getFolderById(state.activeFolderId)
+            ? state.activeFolderId
+            : '');
+      populateNoteFolderSelect(defaultFld);
       dom.noteTagsInput.value = isEdit && note.tags ? note.tags.join(', ') : '';
       dom.noteBodyInput.value = isEdit ? note.body : '';
       dom.notePinnedCheckbox.checked = isEdit ? Boolean(note.pinned) : false;
@@ -2015,6 +2327,11 @@
     // Library Rendering
     function getFilteredLibraryNotes() {
       var list = searchNotesList(state.notes, ui.libSearch);
+      if (state.activeFolderId === 'unfiled') {
+        list = list.filter(function (n) { return !n.folderId || !getFolderById(n.folderId); });
+      } else if (state.activeFolderId && state.activeFolderId !== 'all') {
+        list = list.filter(function (n) { return n.folderId === state.activeFolderId; });
+      }
       if (ui.libFilter === 'pinned') {
         list = list.filter(function (n) { return Boolean(n.pinned); });
       } else if (ui.libFilter === 'examples') {
@@ -2197,9 +2514,16 @@
           dom.emptyStateTitle.textContent = 'Your Notes Library is empty';
           dom.emptyStateDesc.textContent = 'Create a note, paste rough text into the Bot tab, or restore the Hindi & English sample notes.';
           dom.btnRestoreSamples.classList.remove('hidden');
+        } else if (state.activeFolderId && state.activeFolderId !== 'all' && !ui.libSearch && ui.libFilter === 'all') {
+          var activeFld = state.activeFolderId === 'unfiled' ? null : getFolderById(state.activeFolderId);
+          dom.emptyStateTitle.textContent = activeFld ? ('No notes in "' + activeFld.name + '" yet') : 'No Unfiled notes';
+          dom.emptyStateDesc.textContent = activeFld
+            ? 'Click "+ Create Note" to add one directly here, or assign existing notes from another folder.'
+            : 'All your notes are currently organized into folders.';
+          dom.btnRestoreSamples.classList.add('hidden');
         } else {
           dom.emptyStateTitle.textContent = 'No matching notes';
-          dom.emptyStateDesc.textContent = 'Try clearing your search or switching filter chips.';
+          dom.emptyStateDesc.textContent = 'Try clearing your search or switching folder / filter chips.';
           dom.btnRestoreSamples.classList.add('hidden');
         }
         if (featuresCtrl) featuresCtrl.renderCustomLibraryView();
@@ -2242,6 +2566,10 @@
           catBadge.className = 'badge badge-category';
           catBadge.textContent = note.category || 'General';
           metaRow.appendChild(catBadge);
+
+          if ((state.folders && state.folders.length) || note.folderId) {
+            metaRow.appendChild(createFolderQuickPicker(note));
+          }
 
           var stVal = note.studyStatus || 'to-study';
           var statusBadge = document.createElement('span');
@@ -4031,6 +4359,7 @@
           return;
         }
         var category = dom.noteCategorySelect.value || 'General';
+        var folderId = dom.noteFolderSelect ? (dom.noteFolderSelect.value || null) : null;
         var tags = parseTagInput(dom.noteTagsInput.value);
         var pinned = dom.notePinnedCheckbox.checked;
         var extra = featuresCtrl ? featuresCtrl.getEditorFields() : {};
@@ -4040,6 +4369,7 @@
             title: title,
             body: body,
             category: category,
+            folderId: folderId,
             tags: tags,
             pinned: pinned,
             color: extra.color,
@@ -4051,6 +4381,7 @@
             title: title,
             body: body,
             category: category,
+            folderId: folderId,
             tags: tags,
             pinned: pinned,
             color: extra.color,
@@ -4142,6 +4473,12 @@
         getActiveTab: function () { return ui.activeTab; },
         persistState: persistState,
         applyTheme: applyTheme,
+        getFolders: function () { return Array.isArray(state.folders) ? state.folders : []; },
+        getFolderById: getFolderById,
+        setActiveFolder: setActiveFolder,
+        createFolder: createFolder,
+        deleteFolder: deleteFolder,
+        createFolderQuickPicker: createFolderQuickPicker,
         getNoteById: getNoteById,
         createNote: createNote,
         updateNote: updateNote,
@@ -4215,7 +4552,11 @@
       dedupeAttachmentQueue: dedupeAttachmentQueue,
       isCombinedPayloadSafe: isCombinedPayloadSafe,
       buildCombinedGeminiRequestBody: buildCombinedGeminiRequestBody,
-      combineTextAttachmentsOffline: combineTextAttachmentsOffline
+      combineTextAttachmentsOffline: combineTextAttachmentsOffline,
+      normalizeFolderName: normalizeFolderName,
+      sanitizeFolders: sanitizeFolders,
+      createFolderInList: createFolderInList,
+      deleteFolderFromState: deleteFolderFromState
     };
   }
 })();
