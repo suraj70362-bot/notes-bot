@@ -1,0 +1,2403 @@
+(function () {
+  'use strict';
+
+  var STORAGE_KEY = 'notes_bot_state_v1';
+  var MAX_CHAT_HISTORY = 60;
+  var CATEGORIES = ['General', 'Personal', 'Work', 'Study', 'Shopping', 'Ideas'];
+
+  var memoryFallbackStorage = {};
+
+  function safeStorageGet(key) {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return window.localStorage.getItem(key);
+      }
+    } catch (err) {
+      return memoryFallbackStorage[key] || null;
+    }
+    return memoryFallbackStorage[key] || null;
+  }
+
+  function safeStorageSet(key, value) {
+    memoryFallbackStorage[key] = value;
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(key, value);
+        return true;
+      }
+    } catch (err) {
+      return false;
+    }
+    return false;
+  }
+
+  function getSampleNotes() {
+    var now = Date.now();
+    return [
+      {
+        id: 'sample-en-1',
+        title: 'Example: Weekend Grocery & Errands',
+        body:
+          '- [ ] Fresh vegetables, milk, and brown bread\n' +
+          '- [ ] Pick up dry cleaning before 6:00 PM\n' +
+          '- [ ] Call plumber regarding kitchen tap\n' +
+          '• Carry reusable cloth bags near the door',
+        category: 'Shopping',
+        tags: ['example', 'groceries', 'errands'],
+        pinned: true,
+        isExample: true,
+        createdAt: now - 3600000,
+        updatedAt: now - 3600000
+      },
+      {
+        id: 'sample-hi-1',
+        title: 'उदाहरण: सुबह की दिनचर्या (Example)',
+        body:
+          '• सुबह 6:30 बजे उठना और 15 मिनट हल्का व्यायाम करना\n' +
+          '• चाय के साथ 20 मिनट किताब पढ़ना\n' +
+          '- [ ] आज के तीन ज़रूरी काम डायरी में लिखना\n' +
+          '- [ ] रात 10:30 बजे से पहले फोन बंद करना',
+        category: 'Personal',
+        tags: ['example', 'hindi', 'routine'],
+        pinned: false,
+        isExample: true,
+        createdAt: now - 7200000,
+        updatedAt: now - 7200000
+      }
+    ];
+  }
+
+  function createId(prefix) {
+    return (prefix || 'n') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function containsDevanagari(text) {
+    if (!text) return false;
+    var matches = String(text).match(/[\u0900-\u097F]/g);
+    if (!matches) return false;
+    if (matches.length >= 2) return true;
+    var letters = String(text).match(/[\p{L}]/gu);
+    if (!letters || letters.length === 0) return matches.length > 0;
+    return matches.length / letters.length >= 0.15;
+  }
+
+  function detectSpeechLang(text, availableVoices) {
+    if (containsDevanagari(text)) {
+      return 'hi-IN';
+    }
+    var voices = Array.isArray(availableVoices) ? availableVoices : [];
+    var navLang =
+      typeof navigator !== 'undefined' && navigator.language
+        ? navigator.language.toLowerCase()
+        : '';
+    var hasEnIn = voices.some(function (v) {
+      return v.lang && v.lang.toLowerCase() === 'en-in';
+    });
+    var hasEnUs = voices.some(function (v) {
+      return v.lang && v.lang.toLowerCase() === 'en-us';
+    });
+
+    if (navLang === 'en-in' && hasEnIn) return 'en-IN';
+    if (hasEnUs) return 'en-US';
+    if (hasEnIn) return 'en-IN';
+    return navLang === 'en-in' ? 'en-IN' : 'en-US';
+  }
+
+  function extractTags(text) {
+    if (!text) return [];
+    var matches = String(text).match(/#([\p{L}\p{M}\p{N}_-]+)/gu) || [];
+    var seen = {};
+    var result = [];
+    for (var i = 0; i < matches.length; i++) {
+      var tag = matches[i].slice(1).trim().toLowerCase();
+      if (tag && !seen[tag]) {
+        seen[tag] = true;
+        result.push(tag);
+      }
+    }
+    return result;
+  }
+
+  function parseTagInput(raw) {
+    if (!raw) return [];
+    var parts = String(raw).split(/[\s,]+/);
+    var seen = {};
+    var tags = [];
+    for (var i = 0; i < parts.length; i++) {
+      var clean = parts[i].replace(/^#+/, '').trim().toLowerCase();
+      if (clean && !seen[clean]) {
+        seen[clean] = true;
+        tags.push(clean);
+      }
+    }
+    return tags;
+  }
+
+  function inferCategory(text, explicitCategory) {
+    if (explicitCategory && CATEGORIES.indexOf(explicitCategory) !== -1) {
+      return explicitCategory;
+    }
+    var lower = String(text || '').toLowerCase();
+    var tagMatch = lower.match(/#(shopping|work|study|ideas|personal|general)\b/);
+    if (tagMatch) {
+      return tagMatch[1].charAt(0).toUpperCase() + tagMatch[1].slice(1);
+    }
+
+    var rules = [
+      { cat: 'Work', re: /(meeting|client|office|project|deadline|email|report|budget|team|sync|presentation|slides|work|मीटिंग|ऑफिस|ऑफ़िस|प्रोजेक्ट|ईमेल|रिपोर्ट|काम)/g },
+      { cat: 'Shopping', re: /(grocery|groceries|buy|milk|bread|vegetable|sabzi|shop|shopping|market|store|दुकान|सब्ज़ी|सब्जी|दूध|खरीद|बाज़ार|बाजार)/g },
+      { cat: 'Study', re: /(study|exam|homework|chapter|book|lecture|revision|syllabus|learn|course|पढ़ाई|परीक्षा|किताब|अध्याय|नोट्स|अभ्यास)/g },
+      { cat: 'Ideas', re: /(idea|brainstorm|concept|startup|app|design|feature|plan|आइडिया|विचार|योजना)/g },
+      { cat: 'Personal', re: /(home|mom|dad|family|doctor|gym|medicine|dawai|health|routine|morning|घर|परिवार|डॉक्टर|दवाई|व्यायाम|सुबह|सेहत)/g }
+    ];
+
+    var bestCat = 'General';
+    var bestScore = 0;
+    for (var i = 0; i < rules.length; i++) {
+      var hits = lower.match(rules[i].re);
+      var score = hits ? hits.length : 0;
+      if (score > bestScore) {
+        bestScore = score;
+        bestCat = rules[i].cat;
+      }
+    }
+    return bestCat;
+  }
+
+  function generateTitleFromText(text) {
+    var cleaned = String(text || '')
+      .replace(/#[\p{L}\p{M}\p{N}_-]+/gu, '')
+      .replace(/^[\s•*\-]+(\[\s*[xX ]?\s*\])?\s*/gm, '')
+      .trim();
+    if (!cleaned) return 'Untitled Note';
+    var firstLine = cleaned.split(/\r?\n/)[0].trim();
+    firstLine = firstLine.replace(/^(key points|action items|summary|notes)\s*:\s*/i, '').trim();
+    if (!firstLine) {
+      var lines = cleaned.split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+      firstLine = lines[1] || lines[0] || 'Untitled Note';
+    }
+    var words = firstLine.split(/\s+/);
+    var title = words.slice(0, 7).join(' ');
+    if (title.length > 54) {
+      title = title.slice(0, 51).trim() + '...';
+    } else if (words.length > 7) {
+      title += '...';
+    }
+    return title || 'Untitled Note';
+  }
+
+  function cleanFillerPrefix(segment) {
+    var s = segment.trim();
+    s = s.replace(/^(\d+[.)]|\(\d+\)|[-•*]+|\[\s*[xX ]?\s*\])\s*/, '').trim();
+    var fillerRe = /^(basically|actually|so|well|uh+|umm+|like|also|then|and then|don't forget to|do not forget to|remember to|please|toh|phir|aur|matlab|yaani|यानी|मतलब|फिर|और|तो)\b[\s,:-]*/i;
+    for (var i = 0; i < 3; i++) {
+      var next = s.replace(fillerRe, '').trim();
+      if (next === s) break;
+      s = next;
+    }
+    return s.replace(/[,;]+$/, '').trim();
+  }
+
+  function isActionPoint(point) {
+    var lower = point.toLowerCase();
+    return /\b(need to|have to|must|should|call|email|send|buy|book|pay|finish|submit|check|schedule|remind|meet|review|bring|pick up|order|fix|clean|complete|write|prepare|karna|karni|karne|lena|leni|bhejna|bhejni|lana|lani|bharna|milna|padhna|likhna|jana|dena)\b/.test(lower) ||
+      /(करना|करनी|करने|लेना|लेनी|भेजना|भेजनी|लाना|लानी|खरीदना|मिलना|भरना|पढ़ना|लिखना|बनाना|तैयार|जाना|देना|बताना|पूछना)/.test(point);
+  }
+
+  function capitalizePoint(str) {
+    if (!str) return '';
+    if (/^[a-z]/.test(str)) {
+      return str.charAt(0).toUpperCase() + str.slice(1);
+    }
+    return str;
+  }
+
+  function structureRoughText(rawText) {
+    var normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+    var tags = extractTags(normalized);
+    var withoutTags = normalized.replace(/#[\p{L}\p{M}\p{N}_-]+/gu, '').replace(/[ \t]+/g, ' ').trim();
+
+    var explicitTitle = '';
+    var lines = withoutTags.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+
+    if (lines.length >= 2 && lines[0].length <= 58 && /[:\-]$/.test(lines[0])) {
+      explicitTitle = lines[0].replace(/[:\-]+$/, '').trim();
+      lines = lines.slice(1);
+    } else if (lines.length === 1) {
+      var colonHeader = lines[0].match(/^([^:।.\n]{3,42}):\s+(.{16,})$/);
+      if (colonHeader && !/^\d{1,2}$/.test(colonHeader[1].trim())) {
+        explicitTitle = colonHeader[1].trim();
+        lines = [colonHeader[2].trim()];
+      }
+    }
+
+    var rawSegments = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      // Split numbered items embedded inside one line
+      var preSplit = line.replace(/\s+(?=\d+[.)]\s+)/g, '\n');
+      var subLines = preSplit.split('\n');
+      for (var j = 0; j < subLines.length; j++) {
+        var sub = subLines[j].trim();
+        if (!sub) continue;
+
+        // Split on sentence boundaries, semicolons, Hindi purna viram
+        var sentParts = sub.split(/(?<=[.!?।;])\s+|\s*\|\|\s*/);
+        for (var k = 0; k < sentParts.length; k++) {
+          var part = sentParts[k].trim();
+          if (!part) continue;
+
+          // Further split dense clauses on connectors, action conjunctions, or comma-separated clauses/lists
+          var connectorSplit = part.split(
+            /\s*(?:,\s*(?:and|also|then|aur|phir|और|फिर)\s+|\s+(?:and then|aur phir|और फिर)\s+|\s+(?:and|aur|और)\s+(?=(?:buy|call|send|email|pay|book|review|check|finish|submit|bring|make|get|prepare|write|schedule|contact|meet|pick|order|fix|clean|complete|remind|need\s+to|have\s+to|must)\b)|(?<=.{12})\s+(?=(?:need\s+to|have\s+to)\b))\s*/i
+          );
+          for (var c = 0; c < connectorSplit.length; c++) {
+            var piece = connectorSplit[c].trim();
+            if (!piece) continue;
+            var commaParts = piece.split(/\s*,\s*/).filter(Boolean);
+            var shouldSplitCommas =
+              (commaParts.length >= 3 && piece.length > 24) ||
+              (commaParts.length === 2 &&
+                commaParts[0].length >= 14 &&
+                commaParts[1].length >= 14 &&
+                commaParts[0].split(/\s+/).length >= 2 &&
+                commaParts[1].split(/\s+/).length >= 2);
+            var candidates = shouldSplitCommas ? commaParts : [piece];
+            for (var m = 0; m < candidates.length; m++) {
+              var cand = candidates[m].trim();
+              if (!cand) continue;
+              // Split Hindi/Hinglish/English compound tasks joined by "aur / और / and / फिर"
+              var conjParts = cand.split(/\s+(?:aur|phir|और|फिर)\s+/i);
+              if (
+                conjParts.length > 1 &&
+                conjParts.every(function (cp) { return cp.trim().length >= 12 && isActionPoint(cp); })
+              ) {
+                for (var cpIdx = 0; cpIdx < conjParts.length; cpIdx++) {
+                  rawSegments.push(conjParts[cpIdx].trim());
+                }
+              } else {
+                rawSegments.push(cand);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    var seen = {};
+    var keyPoints = [];
+    var actionItems = [];
+
+    for (var sIdx = 0; sIdx < rawSegments.length; sIdx++) {
+      var cleaned = cleanFillerPrefix(rawSegments[sIdx]);
+      if (!cleaned || cleaned.length < 2) continue;
+      // Remove trailing full stop on short bullets for crisp formatting
+      if (cleaned.length < 90) {
+        cleaned = cleaned.replace(/[.।]+$/, '').trim();
+      }
+      cleaned = capitalizePoint(cleaned);
+      var dedupKey = cleaned.toLowerCase();
+      if (seen[dedupKey]) continue;
+      seen[dedupKey] = true;
+
+      if (isActionPoint(cleaned)) {
+        actionItems.push(cleaned);
+      } else {
+        keyPoints.push(cleaned);
+      }
+    }
+
+    // Fallback if nothing parsed cleanly
+    if (keyPoints.length === 0 && actionItems.length === 0 && withoutTags) {
+      keyPoints.push(capitalizePoint(withoutTags));
+    }
+
+    var formattedLines = [];
+    if (keyPoints.length > 0 && actionItems.length > 0) {
+      formattedLines.push('Key Points:');
+      for (var kp = 0; kp < keyPoints.length; kp++) {
+        formattedLines.push('• ' + keyPoints[kp]);
+      }
+      formattedLines.push('');
+      formattedLines.push('Action Items:');
+      for (var ai = 0; ai < actionItems.length; ai++) {
+        formattedLines.push('- [ ] ' + actionItems[ai]);
+      }
+    } else if (actionItems.length > 0) {
+      for (var a = 0; a < actionItems.length; a++) {
+        formattedLines.push('- [ ] ' + actionItems[a]);
+      }
+    } else {
+      for (var p = 0; p < keyPoints.length; p++) {
+        formattedLines.push('• ' + keyPoints[p]);
+      }
+    }
+
+    var body = formattedLines.join('\n').trim();
+    var title = explicitTitle || generateTitleFromText(keyPoints[0] || actionItems[0] || withoutTags);
+    var category = inferCategory(normalized);
+
+    return {
+      title: title,
+      body: body,
+      tags: tags,
+      category: category,
+      bulletCount: keyPoints.length + actionItems.length
+    };
+  }
+
+  function looksLikeRoughText(text) {
+    var t = String(text || '').trim();
+    if (!t) return false;
+    var lines = t.split(/\r?\n/).filter(function (l) { return l.trim().length > 0; });
+    if (lines.length >= 2) return true;
+    if (t.length >= 90) {
+      var delimiters = t.match(/[.!?;।,]/g) || [];
+      var endsLikeQuestion = /\?$/.test(t) && delimiters.length <= 1;
+      if (!endsLikeQuestion && delimiters.length >= 2) return true;
+      if (t.length >= 130 && !endsLikeQuestion) return true;
+    }
+    return false;
+  }
+
+  function parseBotCommand(rawInput) {
+    var text = String(rawInput || '').trim();
+    if (!text) return { intent: 'empty' };
+    var lower = text.toLowerCase();
+
+    // 1. Audio control commands
+    if (/^(stop|stop reading|stop audio|band karo|roko|chup|चुप|रोको|बंद करो|आवाज़ बंद)$/i.test(text)) {
+      return { intent: 'audio_stop' };
+    }
+    if (/^(pause|pause audio|ruko|रुको)$/i.test(text)) {
+      return { intent: 'audio_pause' };
+    }
+    if (/^(resume|continue|aage padho|आगे पढ़ो)$/i.test(text)) {
+      return { intent: 'audio_resume' };
+    }
+
+    // 2. Help commands
+    if (/^(\?|help|commands|menu|what can you do|madad|sahayata|kaise use kare|kya kar sakte ho|hindi madad|मदद|सहायता|हिंदी मदद|कमांड्स|क्या कर सकते हो)$/i.test(text)) {
+      var isHindiHelp = /(मदद|सहायता|कमांड्स|क्या कर सकते|hindi madad)/i.test(text);
+      return { intent: 'help', lang: isHindiHelp ? 'hi' : 'en' };
+    }
+
+    // 3. Explicit format / rough text structuring commands (longest prefixes first)
+    var formatMatch = text.match(
+      /^(?:isko\s+format\s+karo|format\s+karo|format\s+text|structure\s+this|clean\s+karo|clean\s*up|make\s+bullet\s+points|make\s+notes|turn\s+into\s+notes|bullet\s+points?|bullets?\s+banao|points\s+me(?:in)?\s+likho|notes\s+banao|summary\s+banao|sahi\s+se\s+likho|(?:बुलेट्स|बुलेट)\s*बनाओ|पॉइंट्स\s*(?:में\s*लिखो|बनाओ)|साफ\s*नोट\s*बनाओ|साफ\s*करो|सारांश\s*बनाओ|नोट्स\s*बनाओ|व्यवस्थित\s*करो|format|structure|clean|summarize|summary|bullets?|organize)(?:\s*[:\-]\s*|\s+)([\s\S]*)$/i
+    );
+    if (formatMatch) {
+      return { intent: 'format', payload: formatMatch[1].trim() };
+    }
+    if (/^(?:format|format\s+karo|structure|clean\s*up|clean\s+karo|summarize|bullets?|bullet\s+points?|bullets?\s+banao|notes\s+banao|(?:बुलेट्स|बुलेट)\s*बनाओ|साफ\s*नोट\s*बनाओ)$/i.test(text)) {
+      return { intent: 'format', payload: '' };
+    }
+
+    // 4. Delete commands (longest prefixes first)
+    var delPrefix = text.match(
+      /^(?:note\s+delete\s+karo|note\s+hatao|delete\s+karo|delete\s+note|remove\s+note|mita\s*do|नोट\s*डिलीट\s*करो|नोट\s*हटाओ|डिलीट\s*करो|हटाओ|मिटाओ|delete|remove|del|hatao)(?:\s*[:\-]\s*|\s+)([\s\S]+)$/i
+    );
+    if (delPrefix) {
+      return { intent: 'delete', query: delPrefix[1].trim() };
+    }
+    var delSuffix = text.match(/^(.+?)\s+(?:delete\s+karo|hatao|mita\s*do|हटाओ|डिलीट\s*करो|मिटाओ)$/i);
+    if (delSuffix) {
+      return { intent: 'delete', query: delSuffix[1].trim() };
+    }
+    if (/^(?:delete|remove|delete\s+karo|hatao|हटाओ|डिलीट\s*करो)$/i.test(text)) {
+      return { intent: 'delete', query: '' };
+    }
+
+    // 5. Read Aloud commands
+    if (/^(?:read(?:\s+(?:latest|last|aloud))?(?:\s+note)?|speak\s+latest|play\s+latest|padho|sunao|latest\s+(?:note\s+)?(?:padho|sunao)|last\s+note\s+(?:padho|sunao)|aakhri\s+note\s+(?:padho|sunao)|padh\s*ke\s*sunao|bol\s*ke\s*sunao|पढ़ो|सुनाओ|ताज़ा\s*नोट\s*(?:पढ़ो|सुनाओ)|आखिरी\s*नोट\s*(?:पढ़ो|सुनाओ)|नया\s*नोट\s*(?:पढ़ो|सुनाओ)|पढ़कर\s*सुनाओ)$/i.test(text)) {
+      return { intent: 'read', query: '' };
+    }
+    var readPrefix = text.match(
+      /^(?:read\s+note|read|speak|play|padho|sunao|पढ़ो|सुनाओ)(?:\s*[:\-]\s*|\s+)([\s\S]+)$/i
+    );
+    if (readPrefix) {
+      var rQuery = readPrefix[1].trim();
+      if (/^(?:latest|last|latest note|last note|aakhri|taaza|ताज़ा|आखिरी)$/i.test(rQuery)) {
+        rQuery = '';
+      }
+      return { intent: 'read', query: rQuery };
+    }
+    var readSuffix = text.match(/^(.+?)\s+(?:padh\s*ke\s*sunao|padho|sunao|पढ़कर\s*सुनाओ|पढ़ो|सुनाओ)$/i);
+    if (readSuffix) {
+      return { intent: 'read', query: readSuffix[1].trim() };
+    }
+
+    // 6. Search commands (longest prefixes first)
+    var searchPrefix = text.match(
+      /^(?:search\s+karo|search\s+notes?|find\s+karo|find\s+notes?|show\s+notes\s+(?:about|for)|notes\s+about|look\s*up|सर्च\s*करो|खोजो|ढूंढो|search|find|filter|dhundo|khojo)(?:\s*[:\-]\s*|\s+)([\s\S]+)$/i
+    );
+    if (searchPrefix) {
+      return { intent: 'search', query: searchPrefix[1].trim() };
+    }
+    var searchSuffix = text.match(/^(.+?)\s+(?:wale\s+notes|ke\s+notes|वाले\s+(?:नोट्स|नोट)|के\s+(?:नोट्स|नोट))$/i);
+    if (searchSuffix) {
+      return { intent: 'search', query: searchSuffix[1].trim() };
+    }
+    if (/^#[\p{L}\p{M}\p{N}_-]+$/u.test(text)) {
+      return { intent: 'search', query: text };
+    }
+    if (/^(?:search|find|dhundo|khojo|खोजो|ढूंढो)$/i.test(text)) {
+      return { intent: 'search', query: '' };
+    }
+
+    // 7. List notes commands
+    if (/^(?:list(?:\s+notes)?|show(?:\s+all)?\s+notes|all\s+notes|my\s+notes|notes|pinned(?:\s+notes)?|recent(?:\s+notes)?|saare\s+notes(?:\s+dikhao)?|sab(?:hi)?\s+notes(?:\s+dikhao)?|mere\s+notes(?:\s+dikhao)?|notes\s+dikhao|list\s+dikhao|pinned(?:\s+notes)?\s+dikhao|सभी\s+(?:नोट्स|नोट)(?:\s+दिखाओ)?|सारे\s+(?:नोट्स|नोट)(?:\s+दिखाओ)?|मेरे\s+(?:नोट्स|नोट)(?:\s+दिखाओ)?|(?:नोट्स|नोट)\s+दिखाओ|लिस्ट\s+दिखाओ|पिन\s+(?:किए\s+)?(?:नोट्स|नोट)(?:\s+दिखाओ)?)$/i.test(text)) {
+      var listFilter = /pinned|पिन/i.test(text) ? 'pinned' : '';
+      return { intent: 'list', filter: listFilter };
+    }
+    var listPrefix = text.match(/^(?:list|show)\s+(#[\p{L}\p{M}\p{N}_-]+|[a-z]+)\s+notes?$/iu);
+    if (listPrefix) {
+      return { intent: 'list', filter: listPrefix[1].toLowerCase() };
+    }
+
+    // 8. Save / Create note commands (longest prefixes first)
+    var savePrefix = text.match(
+      /^(?:note\s+save\s+karo|save\s+karo|save\s+note|create\s+note|new\s+note|add\s+note|add\s+karo|note\s+likho|naya\s+note|note\s+banao|yaad\s+rakhna|yaad\s+dilana|remember\s+to|नोट\s+सेव\s+करो|सेव\s+करो|नोट\s+लिखो|नया\s+नोट|नोट\s+बनाओ|याद\s+रखना|याद\s+दिलाना|लिखो|save|create|add|note|remember|likho)(?:\s*[:\-]\s*|\s+)([\s\S]+)$/i
+    );
+    if (savePrefix) {
+      return { intent: 'save', payload: savePrefix[1].trim() };
+    }
+    if (/^(?:save|save\s+note|create\s+note|new\s+note|add\s+note|save\s+karo|likho|नोट\s+सेव\s+करो|सेव\s+करो|नोट\s+लिखो)$/i.test(text)) {
+      return { intent: 'save', payload: '' };
+    }
+
+    // 9. Greetings / polite chat
+    if (/^(hi+|hello+|hey+|namaste|namaskar|hii+|good\s+(?:morning|afternoon|evening)|thanks|thank\s+you|shukriya|dhanyawad|नमस्ते|धन्यवाद|शुक्रिया)[!.\s]*$/i.test(lower)) {
+      return { intent: 'greeting' };
+    }
+
+    // 10. Direct rough text paste auto-detection
+    if (looksLikeRoughText(text)) {
+      return { intent: 'format_auto', payload: text };
+    }
+
+    return { intent: 'unknown', payload: text };
+  }
+
+  function cleanTextForSpeech(text) {
+    return String(text || '')
+      .replace(/^-\s*\[\s*[xX]?\s*\]\s*/gm, '')
+      .replace(/^[•*\-]\s+/gm, '')
+      .replace(/#([\p{L}\p{M}\p{N}_-]+)/gu, '$1')
+      .replace(/[*_`~]/g, '')
+      .replace(/\n{2,}/g, '. ')
+      .replace(/\n/g, '. ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function splitIntoSpeechChunks(text, maxLen) {
+    var limit = maxLen || 190;
+    var clean = cleanTextForSpeech(text);
+    if (!clean) return [];
+    var sentences = clean.split(/(?<=[.!?।])\s+/);
+    var chunks = [];
+    var current = '';
+
+    for (var i = 0; i < sentences.length; i++) {
+      var s = sentences[i].trim();
+      if (!s) continue;
+      if (s.length > limit) {
+        if (current) {
+          chunks.push(current.trim());
+          current = '';
+        }
+        var words = s.split(/\s+/);
+        var buf = '';
+        for (var w = 0; w < words.length; w++) {
+          if ((buf + ' ' + words[w]).trim().length > limit && buf) {
+            chunks.push(buf.trim());
+            buf = words[w];
+          } else {
+            buf = (buf + ' ' + words[w]).trim();
+          }
+        }
+        if (buf) chunks.push(buf.trim());
+      } else if ((current + ' ' + s).trim().length > limit && current) {
+        chunks.push(current.trim());
+        current = s;
+      } else {
+        current = (current + ' ' + s).trim();
+      }
+    }
+    if (current) chunks.push(current.trim());
+    return chunks;
+  }
+
+  function formatNoteAsMarkdown(note) {
+    var lines = ['# ' + note.title];
+    var meta = ['Category: ' + (note.category || 'General')];
+    if (note.pinned) meta.push('Pinned: Yes');
+    if (note.tags && note.tags.length) {
+      meta.push('Tags: ' + note.tags.map(function (t) { return '#' + t; }).join(' '));
+    }
+    meta.push('Updated: ' + new Date(note.updatedAt).toLocaleString());
+    lines.push('_' + meta.join(' | ') + '_');
+    lines.push('');
+    lines.push(note.body);
+    return lines.join('\n');
+  }
+
+  function formatNoteAsText(note) {
+    var lines = [note.title, new Array(Math.min(note.title.length, 40) + 1).join('=')];
+    lines.push('Category: ' + (note.category || 'General') + (note.pinned ? ' [PINNED]' : ''));
+    if (note.tags && note.tags.length) {
+      lines.push('Tags: ' + note.tags.map(function (t) { return '#' + t; }).join(', '));
+    }
+    lines.push('Updated: ' + new Date(note.updatedAt).toLocaleString());
+    lines.push('');
+    lines.push(note.body);
+    return lines.join('\n');
+  }
+
+  function searchNotesList(notes, query) {
+    var q = String(query || '').trim().toLowerCase();
+    if (!q) return notes.slice();
+    var cleanTag = q.startsWith('#') ? q.slice(1) : q;
+    return notes.filter(function (n) {
+      var inTitle = n.title.toLowerCase().indexOf(q) !== -1;
+      var inBody = n.body.toLowerCase().indexOf(q) !== -1;
+      var inCat = (n.category || '').toLowerCase().indexOf(q) !== -1;
+      var inTags = (n.tags || []).some(function (t) {
+        return t.toLowerCase().indexOf(cleanTag) !== -1;
+      });
+      return inTitle || inBody || inCat || inTags;
+    });
+  }
+
+  function sortNotesList(notes, mode) {
+    var copy = notes.slice();
+    copy.sort(function (a, b) {
+      if (mode === 'pinned-newest') {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return b.updatedAt - a.updatedAt;
+      }
+      if (mode === 'oldest') return a.createdAt - b.createdAt;
+      if (mode === 'title') return a.title.localeCompare(b.title);
+      return b.updatedAt - a.updatedAt;
+    });
+    return copy;
+  }
+
+  function sanitizeFilename(name) {
+    var clean = String(name || 'notes-export')
+      .replace(/[^\p{L}\p{N}\s_-]+/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .toLowerCase();
+    return clean.slice(0, 48) || 'notes-export';
+  }
+
+  // Browser UI Bootstrap
+  if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+    var state = loadInitialState();
+
+    var ui = {
+      activeTab: 'bot',
+      libFilter: 'all',
+      libSearch: '',
+      libSort: 'pinned-newest',
+      lastBotResultIds: [],
+      confirmAction: null,
+      lastExport: null,
+      tts: {
+        available:
+          'speechSynthesis' in window &&
+          typeof SpeechSynthesisUtterance !== 'undefined',
+        status: 'idle', // idle | playing | paused
+        noteId: null,
+        noteTitle: '',
+        detectedLang: 'en-US',
+        chunks: [],
+        chunkIndex: 0,
+        sessionId: 0,
+        voices: []
+      },
+      mic: {
+        SpeechRec: window.SpeechRecognition || window.webkitSpeechRecognition || null,
+        recognition: null,
+        listening: false
+      }
+    };
+
+    var dom = {
+      html: document.documentElement,
+      themeMeta: document.querySelector('meta[name="theme-color"]'),
+      btnThemeToggle: document.getElementById('btnThemeToggle'),
+      btnHelpModal: document.getElementById('btnHelpModal'),
+
+      tabBot: document.getElementById('tabBot'),
+      tabLibrary: document.getElementById('tabLibrary'),
+      panelBot: document.getElementById('panelBot'),
+      panelLibrary: document.getElementById('panelLibrary'),
+      notesCountBadge: document.getElementById('notesCountBadge'),
+
+      audioPlayer: document.getElementById('audioPlayer'),
+      audioTrackTitle: document.getElementById('audioTrackTitle'),
+      audioLangBadge: document.getElementById('audioLangBadge'),
+      audioProgressText: document.getElementById('audioProgressText'),
+      btnTogglePlayerOptions: document.getElementById('btnTogglePlayerOptions'),
+      audioSpeedCompactLabel: document.getElementById('audioSpeedCompactLabel'),
+      ttsFallbackNotice: document.getElementById('ttsFallbackNotice'),
+      btnPlay: document.getElementById('btnPlay'),
+      btnPauseResume: document.getElementById('btnPauseResume'),
+      btnPauseResumeLabel: document.getElementById('btnPauseResumeLabel'),
+      btnStop: document.getElementById('btnStop'),
+      speedBtns: document.querySelectorAll('.speed-btn'),
+      voiceSelect: document.getElementById('voiceSelect'),
+
+      btnClearChat: document.getElementById('btnClearChat'),
+      chatMessages: document.getElementById('chatMessages'),
+      quickChips: document.getElementById('quickChips'),
+      chatForm: document.getElementById('chatForm'),
+      btnMicLang: document.getElementById('btnMicLang'),
+      btnMic: document.getElementById('btnMic'),
+      chatInput: document.getElementById('chatInput'),
+
+      libSearchInput: document.getElementById('libSearchInput'),
+      btnClearSearch: document.getElementById('btnClearSearch'),
+      btnNewNote: document.getElementById('btnNewNote'),
+      btnExportAllMd: document.getElementById('btnExportAllMd'),
+      btnExportAllTxt: document.getElementById('btnExportAllTxt'),
+      libFilterChips: document.getElementById('libFilterChips'),
+      libSortSelect: document.getElementById('libSortSelect'),
+      notesGrid: document.getElementById('notesGrid'),
+      libEmptyState: document.getElementById('libEmptyState'),
+      emptyStateTitle: document.getElementById('emptyStateTitle'),
+      emptyStateDesc: document.getElementById('emptyStateDesc'),
+      btnEmptyCreate: document.getElementById('btnEmptyCreate'),
+      btnRestoreSamples: document.getElementById('btnRestoreSamples'),
+
+      noteModalBackdrop: document.getElementById('noteModalBackdrop'),
+      noteModalTitle: document.getElementById('noteModalTitle'),
+      btnCloseNoteModal: document.getElementById('btnCloseNoteModal'),
+      noteEditorForm: document.getElementById('noteEditorForm'),
+      editNoteId: document.getElementById('editNoteId'),
+      noteTitleInput: document.getElementById('noteTitleInput'),
+      noteCategorySelect: document.getElementById('noteCategorySelect'),
+      noteTagsInput: document.getElementById('noteTagsInput'),
+      btnFormatInModal: document.getElementById('btnFormatInModal'),
+      noteBodyInput: document.getElementById('noteBodyInput'),
+      notePinnedCheckbox: document.getElementById('notePinnedCheckbox'),
+      editModalExtraActions: document.getElementById('editModalExtraActions'),
+      btnModalReadAloud: document.getElementById('btnModalReadAloud'),
+      btnCancelNoteModal: document.getElementById('btnCancelNoteModal'),
+
+      confirmModalBackdrop: document.getElementById('confirmModalBackdrop'),
+      confirmModalTitle: document.getElementById('confirmModalTitle'),
+      btnCloseConfirmModal: document.getElementById('btnCloseConfirmModal'),
+      confirmModalMessage: document.getElementById('confirmModalMessage'),
+      confirmNotePreview: document.getElementById('confirmNotePreview'),
+      btnConfirmCancel: document.getElementById('btnConfirmCancel'),
+      btnConfirmOk: document.getElementById('btnConfirmOk'),
+
+      exportModalBackdrop: document.getElementById('exportModalBackdrop'),
+      btnCloseExportModal: document.getElementById('btnCloseExportModal'),
+      exportFilenameLabel: document.getElementById('exportFilenameLabel'),
+      exportPreviewTextarea: document.getElementById('exportPreviewTextarea'),
+      btnCopyExportText: document.getElementById('btnCopyExportText'),
+      btnDownloadExportAgain: document.getElementById('btnDownloadExportAgain'),
+
+      helpModalBackdrop: document.getElementById('helpModalBackdrop'),
+      btnCloseHelpModal: document.getElementById('btnCloseHelpModal'),
+      btnDoneHelpModal: document.getElementById('btnDoneHelpModal'),
+
+      toastContainer: document.getElementById('toastContainer')
+    };
+
+    function loadInitialState() {
+      var raw = safeStorageGet(STORAGE_KEY);
+      if (raw) {
+        try {
+          var parsed = JSON.parse(raw);
+          if (parsed && Array.isArray(parsed.notes)) {
+            return {
+              initialized: true,
+              theme: parsed.theme === 'light' ? 'light' : 'dark',
+              speechRate: Number(parsed.speechRate) >= 0.75 && Number(parsed.speechRate) <= 1.5 ? Number(parsed.speechRate) : 1,
+              voiceURI: parsed.voiceURI || 'auto',
+              micLang: parsed.micLang === 'hi-IN' ? 'hi-IN' : 'en-IN',
+              notes: parsed.notes,
+              chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory.slice(-MAX_CHAT_HISTORY) : []
+            };
+          }
+        } catch (err) {
+          // Fall through to clean defaults
+        }
+      }
+
+      var prefersLight =
+        window.matchMedia &&
+        window.matchMedia('(prefers-color-scheme: light)').matches;
+
+      var initial = {
+        initialized: true,
+        theme: prefersLight ? 'light' : 'dark',
+        speechRate: 1,
+        voiceURI: 'auto',
+        micLang: 'en-IN',
+        notes: getSampleNotes(),
+        chatHistory: []
+      };
+      safeStorageSet(STORAGE_KEY, JSON.stringify(initial));
+      return initial;
+    }
+
+    function persistState() {
+      var payload = {
+        initialized: true,
+        theme: state.theme,
+        speechRate: state.speechRate,
+        voiceURI: state.voiceURI,
+        micLang: state.micLang,
+        notes: state.notes,
+        chatHistory: state.chatHistory.slice(-MAX_CHAT_HISTORY)
+      };
+      safeStorageSet(STORAGE_KEY, JSON.stringify(payload));
+    }
+
+    function applyTheme(theme) {
+      state.theme = theme === 'light' ? 'light' : 'dark';
+      dom.html.setAttribute('data-theme', state.theme);
+      if (dom.themeMeta) {
+        dom.themeMeta.setAttribute('content', state.theme === 'light' ? '#ffffff' : '#090e1a');
+      }
+      persistState();
+    }
+
+    function showToast(message, variant, actionLabel, onAction) {
+      var toast = document.createElement('div');
+      toast.className = 'toast ' + (variant || 'info');
+
+      var msgSpan = document.createElement('span');
+      msgSpan.textContent = message;
+      toast.appendChild(msgSpan);
+
+      if (actionLabel && typeof onAction === 'function') {
+        var actionBtn = document.createElement('button');
+        actionBtn.type = 'button';
+        actionBtn.className = 'toast-action';
+        actionBtn.textContent = actionLabel;
+        actionBtn.addEventListener('click', function () {
+          onAction();
+          if (toast.parentNode) toast.parentNode.removeChild(toast);
+        });
+        toast.appendChild(actionBtn);
+      }
+
+      dom.toastContainer.appendChild(toast);
+      setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, actionLabel ? 5500 : 3200);
+    }
+
+    function switchTab(tabName) {
+      ui.activeTab = tabName === 'library' ? 'library' : 'bot';
+      var isBot = ui.activeTab === 'bot';
+
+      dom.tabBot.classList.toggle('active', isBot);
+      dom.tabBot.setAttribute('aria-selected', String(isBot));
+      dom.panelBot.hidden = !isBot;
+
+      dom.tabLibrary.classList.toggle('active', !isBot);
+      dom.tabLibrary.setAttribute('aria-selected', String(!isBot));
+      dom.panelLibrary.hidden = isBot;
+
+      if (!isBot) {
+        renderLibrary();
+      }
+    }
+
+    function getNoteById(id) {
+      for (var i = 0; i < state.notes.length; i++) {
+        if (state.notes[i].id === id) return state.notes[i];
+      }
+      return null;
+    }
+
+    function getLatestNote() {
+      if (!state.notes.length) return null;
+      var sorted = sortNotesList(state.notes, 'newest');
+      return sorted[0] || null;
+    }
+
+    function createNote(fields) {
+      var now = Date.now();
+      var title = (fields.title || '').trim() || generateTitleFromText(fields.body);
+      var tags = Array.isArray(fields.tags) && fields.tags.length ? fields.tags : extractTags(fields.body);
+      var category = inferCategory(title + ' ' + fields.body, fields.category);
+      var note = {
+        id: createId('note'),
+        title: title,
+        body: String(fields.body || '').trim(),
+        category: category,
+        tags: tags,
+        pinned: Boolean(fields.pinned),
+        isExample: Boolean(fields.isExample),
+        createdAt: now,
+        updatedAt: now
+      };
+      state.notes.unshift(note);
+      persistState();
+      refreshCountsAndViews();
+      return note;
+    }
+
+    function updateNote(id, fields) {
+      var note = getNoteById(id);
+      if (!note) return null;
+      if (typeof fields.title === 'string') {
+        note.title = fields.title.trim() || generateTitleFromText(fields.body || note.body);
+      }
+      if (typeof fields.body === 'string') {
+        note.body = fields.body.trim();
+      }
+      if (typeof fields.category === 'string') {
+        note.category = fields.category;
+      }
+      if (Array.isArray(fields.tags)) {
+        note.tags = fields.tags;
+      }
+      if (typeof fields.pinned === 'boolean') {
+        note.pinned = fields.pinned;
+      }
+      note.isExample = false;
+      note.updatedAt = Date.now();
+      persistState();
+      refreshCountsAndViews();
+      return note;
+    }
+
+    function deleteNoteById(id) {
+      var idx = -1;
+      for (var i = 0; i < state.notes.length; i++) {
+        if (state.notes[i].id === id) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx === -1) return null;
+      var removed = state.notes.splice(idx, 1)[0];
+      if (ui.tts.noteId === id) {
+        stopSpeech();
+      }
+      persistState();
+      refreshCountsAndViews();
+      return removed;
+    }
+
+    function refreshCountsAndViews() {
+      dom.notesCountBadge.textContent = String(state.notes.length);
+      if (ui.activeTab === 'library') {
+        renderLibrary();
+      }
+      updateAudioIdlePreview();
+    }
+
+    // Read-Aloud Audio Player
+    function populateVoices() {
+      if (!ui.tts.available) return;
+      var voices = window.speechSynthesis.getVoices() || [];
+      ui.tts.voices = voices;
+
+      var prevValue = state.voiceURI || 'auto';
+      dom.voiceSelect.innerHTML = '';
+
+      var autoOpt = document.createElement('option');
+      autoOpt.value = 'auto';
+      autoOpt.textContent = 'Auto (hi-IN for हिंदी / en-US or en-IN)';
+      dom.voiceSelect.appendChild(autoOpt);
+
+      var sorted = voices.slice().sort(function (a, b) {
+        var score = function (v) {
+          var l = (v.lang || '').toLowerCase();
+          if (l.startsWith('hi')) return 0;
+          if (l === 'en-in' || l === 'en-us') return 1;
+          if (l.startsWith('en')) return 2;
+          return 3;
+        };
+        var diff = score(a) - score(b);
+        if (diff !== 0) return diff;
+        return (a.name || '').localeCompare(b.name || '');
+      });
+
+      for (var i = 0; i < sorted.length; i++) {
+        var v = sorted[i];
+        var opt = document.createElement('option');
+        opt.value = v.voiceURI;
+        opt.textContent = v.name + ' (' + v.lang + ')';
+        dom.voiceSelect.appendChild(opt);
+      }
+
+      var hasPrev = prevValue === 'auto' || sorted.some(function (v) { return v.voiceURI === prevValue; });
+      dom.voiceSelect.value = hasPrev ? prevValue : 'auto';
+      if (!hasPrev) state.voiceURI = 'auto';
+      updateAudioIdlePreview();
+    }
+
+    function pickBestVoice(lang) {
+      var voices = ui.tts.voices;
+      if (!voices || !voices.length) return null;
+      if (state.voiceURI && state.voiceURI !== 'auto') {
+        for (var i = 0; i < voices.length; i++) {
+          if (voices[i].voiceURI === state.voiceURI) return voices[i];
+        }
+      }
+      var lower = lang.toLowerCase();
+      var prefix = lower.split('-')[0];
+      var exact = voices.find(function (v) {
+        return v.lang && v.lang.toLowerCase() === lower;
+      });
+      if (exact) return exact;
+      var partial = voices.find(function (v) {
+        return v.lang && v.lang.toLowerCase().startsWith(prefix);
+      });
+      return partial || null;
+    }
+
+    function updateAudioIdlePreview() {
+      if (ui.tts.status !== 'idle') return;
+      var target = (ui.tts.noteId && getNoteById(ui.tts.noteId)) || getLatestNote();
+      if (!target) {
+        dom.audioTrackTitle.textContent = 'No notes yet to read';
+        dom.audioLangBadge.textContent = 'Auto: en-US';
+        dom.audioProgressText.textContent = 'Idle';
+        dom.btnPlay.disabled = true;
+        return;
+      }
+      var detected = detectSpeechLang(target.title + ' ' + target.body, ui.tts.voices);
+      dom.audioTrackTitle.textContent = 'Ready: ' + target.title;
+      dom.audioLangBadge.textContent = state.voiceURI === 'auto' ? 'Auto: ' + detected : 'Custom Voice';
+      dom.audioProgressText.textContent = ui.tts.available ? 'Idle' : 'Unavailable';
+      dom.btnPlay.disabled = !ui.tts.available;
+    }
+
+    function updateAudioPlayerUI() {
+      var isPlaying = ui.tts.status === 'playing';
+      var isPaused = ui.tts.status === 'paused';
+      var isIdle = ui.tts.status === 'idle';
+
+      dom.audioPlayer.classList.toggle('is-playing', isPlaying);
+      dom.audioPlayer.classList.toggle('is-paused', isPaused);
+
+      dom.btnPlay.disabled = !ui.tts.available || (!state.notes.length && isIdle);
+      dom.btnPauseResume.disabled = !ui.tts.available || isIdle;
+      dom.btnStop.disabled = !ui.tts.available || isIdle;
+      dom.btnPauseResumeLabel.textContent = isPaused ? 'Resume' : 'Pause';
+
+      for (var i = 0; i < dom.speedBtns.length; i++) {
+        var btn = dom.speedBtns[i];
+        var rate = Number(btn.getAttribute('data-rate'));
+        btn.classList.toggle('active', Math.abs(rate - state.speechRate) < 0.01);
+        btn.disabled = !ui.tts.available;
+      }
+      dom.audioSpeedCompactLabel.textContent = state.speechRate.toFixed(2).replace(/\.00$/, '.0').replace(/0$/, '') + 'x';
+      if (state.speechRate === 1) dom.audioSpeedCompactLabel.textContent = '1.0x';
+
+      if (!isIdle) {
+        dom.audioTrackTitle.textContent = ui.tts.noteTitle || 'Reading note';
+        dom.audioLangBadge.textContent = state.voiceURI === 'auto' ? 'Auto: ' + ui.tts.detectedLang : 'Custom Voice';
+        dom.audioProgressText.textContent =
+          (isPaused ? 'Paused • ' : 'Speaking • ') +
+          Math.min(ui.tts.chunkIndex + 1, ui.tts.chunks.length) +
+          '/' +
+          ui.tts.chunks.length;
+      } else {
+        updateAudioIdlePreview();
+      }
+    }
+
+    function speakCurrentChunk() {
+      if (!ui.tts.available) return;
+      if (ui.tts.chunkIndex >= ui.tts.chunks.length) {
+        ui.tts.status = 'idle';
+        ui.tts.chunkIndex = 0;
+        updateAudioPlayerUI();
+        return;
+      }
+
+      var mySession = ui.tts.sessionId;
+      var text = ui.tts.chunks[ui.tts.chunkIndex];
+      var utter = new SpeechSynthesisUtterance(text);
+
+      var voice = pickBestVoice(ui.tts.detectedLang);
+      if (voice) {
+        utter.voice = voice;
+        utter.lang = voice.lang || ui.tts.detectedLang;
+      } else {
+        utter.lang = ui.tts.detectedLang;
+      }
+      utter.rate = state.speechRate;
+      utter.pitch = 1;
+
+      utter.onend = function () {
+        if (ui.tts.sessionId !== mySession) return;
+        if (ui.tts.status !== 'playing') return;
+        ui.tts.chunkIndex += 1;
+        if (ui.tts.chunkIndex < ui.tts.chunks.length) {
+          speakCurrentChunk();
+        } else {
+          ui.tts.status = 'idle';
+          ui.tts.chunkIndex = 0;
+          updateAudioPlayerUI();
+        }
+      };
+
+      utter.onerror = function (ev) {
+        if (ui.tts.sessionId !== mySession) return;
+        if (ev && (ev.error === 'interrupted' || ev.error === 'canceled')) return;
+        ui.tts.status = 'idle';
+        updateAudioPlayerUI();
+        showToast('Speech playback error: ' + ((ev && ev.error) || 'unavailable'), 'warning');
+      };
+
+      ui.tts.status = 'playing';
+      updateAudioPlayerUI();
+      try {
+        window.speechSynthesis.speak(utter);
+      } catch (err) {
+        ui.tts.status = 'idle';
+        updateAudioPlayerUI();
+        showToast('Unable to start speech synthesis.', 'warning');
+      }
+    }
+
+    function playNoteAloud(note) {
+      if (!ui.tts.available) {
+        showToast('Read-Aloud (speechSynthesis) is not supported in this browser.', 'warning');
+        return false;
+      }
+      if (!note) {
+        showToast('No note available to read aloud.', 'warning');
+        return false;
+      }
+
+      ui.tts.sessionId += 1;
+      try {
+        window.speechSynthesis.cancel();
+      } catch (err) {
+        // Ignore cancel errors
+      }
+
+      var fullText = note.title + '. ' + note.body;
+      var chunks = splitIntoSpeechChunks(fullText, 190);
+      if (!chunks.length) {
+        showToast('Note has no readable text.', 'warning');
+        return false;
+      }
+
+      ui.tts.noteId = note.id;
+      ui.tts.noteTitle = note.title;
+      ui.tts.detectedLang = detectSpeechLang(fullText, ui.tts.voices);
+      ui.tts.chunks = chunks;
+      ui.tts.chunkIndex = 0;
+
+      speakCurrentChunk();
+      return true;
+    }
+
+    function pauseOrResumeSpeech() {
+      if (!ui.tts.available || ui.tts.status === 'idle') return;
+      if (ui.tts.status === 'playing') {
+        ui.tts.status = 'paused';
+        try {
+          window.speechSynthesis.pause();
+        } catch (err) {
+          // Ignore
+        }
+        updateAudioPlayerUI();
+      } else if (ui.tts.status === 'paused') {
+        ui.tts.status = 'playing';
+        updateAudioPlayerUI();
+        try {
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+            return;
+          }
+        } catch (err) {
+          // Fallback to re-speaking current chunk
+        }
+        ui.tts.sessionId += 1;
+        try {
+          window.speechSynthesis.cancel();
+        } catch (e) {}
+        speakCurrentChunk();
+      }
+    }
+
+    function stopSpeech() {
+      if (!ui.tts.available) return;
+      ui.tts.sessionId += 1;
+      ui.tts.status = 'idle';
+      ui.tts.chunkIndex = 0;
+      try {
+        window.speechSynthesis.cancel();
+      } catch (err) {
+        // Ignore
+      }
+      updateAudioPlayerUI();
+    }
+
+    function setSpeechRate(rate) {
+      state.speechRate = rate;
+      persistState();
+      if (ui.tts.status === 'playing') {
+        ui.tts.sessionId += 1;
+        try {
+          window.speechSynthesis.cancel();
+        } catch (e) {}
+        speakCurrentChunk();
+      } else {
+        updateAudioPlayerUI();
+      }
+    }
+
+    function initAudioPlayer() {
+      if (!ui.tts.available) {
+        dom.ttsFallbackNotice.classList.remove('hidden');
+        dom.voiceSelect.disabled = true;
+        updateAudioPlayerUI();
+        return;
+      }
+
+      populateVoices();
+      if (typeof window.speechSynthesis.addEventListener === 'function') {
+        window.speechSynthesis.addEventListener('voiceschanged', populateVoices);
+      } else {
+        window.speechSynthesis.onvoiceschanged = populateVoices;
+      }
+      setTimeout(populateVoices, 350);
+      setTimeout(populateVoices, 1200);
+      updateAudioPlayerUI();
+    }
+
+    // In-page Modals
+    function openConfirmModal(options) {
+      dom.confirmModalTitle.textContent = options.title || 'Confirm';
+      dom.confirmModalMessage.textContent = options.message || 'Are you sure?';
+      if (options.preview) {
+        dom.confirmNotePreview.textContent = options.preview;
+        dom.confirmNotePreview.classList.remove('hidden');
+      } else {
+        dom.confirmNotePreview.classList.add('hidden');
+      }
+      dom.btnConfirmOk.textContent = options.confirmText || 'Delete';
+      ui.confirmAction = options.onConfirm || null;
+      dom.confirmModalBackdrop.classList.remove('hidden');
+      dom.btnConfirmOk.focus();
+    }
+
+    function closeConfirmModal() {
+      dom.confirmModalBackdrop.classList.add('hidden');
+      ui.confirmAction = null;
+    }
+
+    function openNoteModal(note) {
+      var isEdit = Boolean(note);
+      dom.noteModalTitle.textContent = isEdit ? 'Edit Note' : 'New Note';
+      dom.editNoteId.value = isEdit ? note.id : '';
+      dom.noteTitleInput.value = isEdit ? note.title : '';
+      dom.noteCategorySelect.value = isEdit && CATEGORIES.indexOf(note.category) !== -1 ? note.category : 'General';
+      dom.noteTagsInput.value = isEdit && note.tags ? note.tags.join(', ') : '';
+      dom.noteBodyInput.value = isEdit ? note.body : '';
+      dom.notePinnedCheckbox.checked = isEdit ? Boolean(note.pinned) : false;
+      dom.btnModalReadAloud.classList.toggle('hidden', !isEdit);
+      dom.noteModalBackdrop.classList.remove('hidden');
+      setTimeout(function () {
+        dom.noteTitleInput.focus();
+      }, 30);
+    }
+
+    function closeNoteModal() {
+      dom.noteModalBackdrop.classList.add('hidden');
+    }
+
+    function requestDeleteNote(note, onDone) {
+      if (!note) return;
+      openConfirmModal({
+        title: 'Delete Note',
+        message: 'This note will be permanently removed from your offline library.',
+        preview: note.title + '\n' + note.body.slice(0, 120) + (note.body.length > 120 ? '...' : ''),
+        confirmText: 'Delete Note',
+        onConfirm: function () {
+          var deleted = deleteNoteById(note.id);
+          if (deleted) {
+            showToast('Deleted "' + deleted.title + '"', 'success');
+            if (typeof onDone === 'function') onDone(deleted);
+          }
+        }
+      });
+    }
+
+    // Export Helpers (.txt / .md)
+    function triggerDownload(filename, content, mimeType) {
+      ui.lastExport = { filename: filename, content: content, mime: mimeType };
+      try {
+        var blob = new Blob([content], { type: mimeType + ';charset=utf-8' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () {
+          if (a.parentNode) a.parentNode.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 500);
+        showToast('Exported ' + filename, 'success', 'Copy / View', function () {
+          openExportModal(filename, content);
+        });
+      } catch (err) {
+        openExportModal(filename, content);
+      }
+    }
+
+    function openExportModal(filename, content) {
+      dom.exportFilenameLabel.textContent = 'File: ' + filename;
+      dom.exportPreviewTextarea.value = content;
+      dom.exportModalBackdrop.classList.remove('hidden');
+    }
+
+    function exportSingleNote(note, format) {
+      if (!note) return;
+      var ext = format === 'md' ? 'md' : 'txt';
+      var content = ext === 'md' ? formatNoteAsMarkdown(note) : formatNoteAsText(note);
+      var filename = sanitizeFilename(note.title) + '.' + ext;
+      triggerDownload(filename, content, ext === 'md' ? 'text/markdown' : 'text/plain');
+    }
+
+    function exportFilteredNotes(format) {
+      var list = getFilteredLibraryNotes();
+      if (!list.length) {
+        showToast('No notes to export in current view.', 'warning');
+        return;
+      }
+      var ext = format === 'md' ? 'md' : 'txt';
+      var separator = ext === 'md' ? '\n\n---\n\n' : '\n\n' + new Array(45).join('-') + '\n\n';
+      var content = list
+        .map(function (n) {
+          return ext === 'md' ? formatNoteAsMarkdown(n) : formatNoteAsText(n);
+        })
+        .join(separator);
+      var filename = 'notes-bot-export-' + new Date().toISOString().slice(0, 10) + '.' + ext;
+      triggerDownload(filename, content, ext === 'md' ? 'text/markdown' : 'text/plain');
+    }
+
+    // Library Rendering
+    function getFilteredLibraryNotes() {
+      var list = searchNotesList(state.notes, ui.libSearch);
+      if (ui.libFilter === 'pinned') {
+        list = list.filter(function (n) { return Boolean(n.pinned); });
+      } else if (ui.libFilter === 'examples') {
+        list = list.filter(function (n) { return Boolean(n.isExample); });
+      } else if (ui.libFilter.indexOf('cat:') === 0) {
+        var cat = ui.libFilter.slice(4);
+        list = list.filter(function (n) { return (n.category || 'General') === cat; });
+      }
+      return sortNotesList(list, ui.libSort);
+    }
+
+    function renderFilterChips() {
+      var chips = [
+        { id: 'all', label: 'All (' + state.notes.length + ')' },
+        {
+          id: 'pinned',
+          label: '📌 Pinned (' + state.notes.filter(function (n) { return n.pinned; }).length + ')'
+        }
+      ];
+
+      var exampleCount = state.notes.filter(function (n) { return n.isExample; }).length;
+      if (exampleCount > 0) {
+        chips.push({ id: 'examples', label: 'Examples (' + exampleCount + ')' });
+      }
+
+      var catCounts = {};
+      for (var i = 0; i < state.notes.length; i++) {
+        var c = state.notes[i].category || 'General';
+        catCounts[c] = (catCounts[c] || 0) + 1;
+      }
+      for (var j = 0; j < CATEGORIES.length; j++) {
+        var catName = CATEGORIES[j];
+        if (catCounts[catName]) {
+          chips.push({ id: 'cat:' + catName, label: catName + ' (' + catCounts[catName] + ')' });
+        }
+      }
+
+      if (ui.libFilter !== 'all' && !chips.some(function (c) { return c.id === ui.libFilter; })) {
+        ui.libFilter = 'all';
+      }
+
+      dom.libFilterChips.innerHTML = '';
+      for (var k = 0; k < chips.length; k++) {
+        (function (chip) {
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'filter-chip' + (ui.libFilter === chip.id ? ' active' : '');
+          btn.textContent = chip.label;
+          btn.addEventListener('click', function () {
+            ui.libFilter = chip.id;
+            renderLibrary();
+          });
+          dom.libFilterChips.appendChild(btn);
+        })(chips[k]);
+      }
+    }
+
+    function renderNoteBodyElement(note) {
+      var container = document.createElement('div');
+      container.className = 'note-card-body';
+      var lines = String(note.body || '').split(/\r?\n/);
+
+      for (var i = 0; i < lines.length; i++) {
+        (function (lineIndex, rawLine) {
+          var checkMatch = rawLine.match(/^-\s*\[([xX ])\]\s+(.*)$/);
+          if (checkMatch) {
+            var checked = checkMatch[1].toLowerCase() === 'x';
+            var label = document.createElement('label');
+            label.className = 'note-check-row' + (checked ? ' checked' : '');
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = checked;
+            cb.addEventListener('change', function () {
+              var allLines = String(note.body || '').split(/\r?\n/);
+              allLines[lineIndex] = (cb.checked ? '- [x] ' : '- [ ] ') + checkMatch[2];
+              updateNote(note.id, { body: allLines.join('\n') });
+            });
+            var span = document.createElement('span');
+            span.textContent = checkMatch[2];
+            label.appendChild(cb);
+            label.appendChild(span);
+            container.appendChild(label);
+          } else {
+            var div = document.createElement('div');
+            div.className = 'note-line';
+            div.textContent = rawLine || ' ';
+            container.appendChild(div);
+          }
+        })(i, lines[i]);
+      }
+      return container;
+    }
+
+    function renderLibrary() {
+      renderFilterChips();
+      var notes = getFilteredLibraryNotes();
+      dom.notesGrid.innerHTML = '';
+
+      if (!notes.length) {
+        dom.libEmptyState.classList.remove('hidden');
+        if (state.notes.length === 0) {
+          dom.emptyStateTitle.textContent = 'Your Notes Library is empty';
+          dom.emptyStateDesc.textContent = 'Create a note, paste rough text into the Bot tab, or restore the Hindi & English sample notes.';
+          dom.btnRestoreSamples.classList.remove('hidden');
+        } else {
+          dom.emptyStateTitle.textContent = 'No matching notes';
+          dom.emptyStateDesc.textContent = 'Try clearing your search or switching filter chips.';
+          dom.btnRestoreSamples.classList.add('hidden');
+        }
+        return;
+      }
+
+      dom.libEmptyState.classList.add('hidden');
+
+      for (var i = 0; i < notes.length; i++) {
+        (function (note) {
+          var card = document.createElement('article');
+          card.className = 'note-card' + (note.pinned ? ' is-pinned' : '');
+
+          var head = document.createElement('div');
+          head.className = 'note-card-head';
+
+          var titleEl = document.createElement('h3');
+          titleEl.className = 'note-card-title';
+          titleEl.textContent = note.title;
+          head.appendChild(titleEl);
+
+          var pinBtn = document.createElement('button');
+          pinBtn.type = 'button';
+          pinBtn.className = 'pin-btn' + (note.pinned ? ' pinned' : '');
+          pinBtn.setAttribute('aria-label', note.pinned ? 'Unpin note' : 'Pin note');
+          pinBtn.title = note.pinned ? 'Unpin' : 'Pin';
+          pinBtn.textContent = '📌';
+          pinBtn.addEventListener('click', function () {
+            updateNote(note.id, { pinned: !note.pinned });
+            showToast(note.pinned ? 'Pinned note' : 'Unpinned note', 'info');
+          });
+          head.appendChild(pinBtn);
+          card.appendChild(head);
+
+          var metaRow = document.createElement('div');
+          metaRow.className = 'note-meta-row';
+
+          var catBadge = document.createElement('span');
+          catBadge.className = 'badge badge-category';
+          catBadge.textContent = note.category || 'General';
+          metaRow.appendChild(catBadge);
+
+          if (note.isExample) {
+            var exBadge = document.createElement('span');
+            exBadge.className = 'badge badge-example';
+            exBadge.textContent = 'Example';
+            metaRow.appendChild(exBadge);
+          }
+
+          var langBadge = document.createElement('span');
+          langBadge.className = 'badge badge-lang';
+          langBadge.textContent = containsDevanagari(note.title + ' ' + note.body) ? 'HI' : 'EN';
+          metaRow.appendChild(langBadge);
+
+          var dateSpan = document.createElement('span');
+          dateSpan.className = 'note-date';
+          dateSpan.textContent = new Date(note.updatedAt).toLocaleDateString(undefined, {
+            month: 'short',
+            day: 'numeric'
+          });
+          metaRow.appendChild(dateSpan);
+          card.appendChild(metaRow);
+
+          card.appendChild(renderNoteBodyElement(note));
+
+          if (note.tags && note.tags.length) {
+            var tagsRow = document.createElement('div');
+            tagsRow.className = 'note-tags-row';
+            for (var t = 0; t < note.tags.length; t++) {
+              var pill = document.createElement('span');
+              pill.className = 'tag-pill';
+              pill.textContent = '#' + note.tags[t];
+              tagsRow.appendChild(pill);
+            }
+            card.appendChild(tagsRow);
+          }
+
+          var actions = document.createElement('div');
+          actions.className = 'note-card-actions';
+
+          var readBtn = document.createElement('button');
+          readBtn.type = 'button';
+          readBtn.className = 'note-action-btn';
+          readBtn.textContent = '🔊 Read';
+          readBtn.addEventListener('click', function () {
+            playNoteAloud(note);
+          });
+          actions.appendChild(readBtn);
+
+          var editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className = 'note-action-btn';
+          editBtn.textContent = '✏️ Edit';
+          editBtn.addEventListener('click', function () {
+            openNoteModal(note);
+          });
+          actions.appendChild(editBtn);
+
+          var txtBtn = document.createElement('button');
+          txtBtn.type = 'button';
+          txtBtn.className = 'note-action-btn';
+          txtBtn.textContent = '⬇ .txt';
+          txtBtn.addEventListener('click', function () {
+            exportSingleNote(note, 'txt');
+          });
+          actions.appendChild(txtBtn);
+
+          var mdBtn = document.createElement('button');
+          mdBtn.type = 'button';
+          mdBtn.className = 'note-action-btn';
+          mdBtn.textContent = '⬇ .md';
+          mdBtn.addEventListener('click', function () {
+            exportSingleNote(note, 'md');
+          });
+          actions.appendChild(mdBtn);
+
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'note-action-btn danger';
+          delBtn.textContent = '🗑️ Delete';
+          delBtn.addEventListener('click', function () {
+            requestDeleteNote(note);
+          });
+          actions.appendChild(delBtn);
+
+          card.appendChild(actions);
+          dom.notesGrid.appendChild(card);
+        })(notes[i]);
+      }
+    }
+
+    // Chat Rendering & Bot Logic
+    function createBotCardElement(noteId, fallbackSnapshot) {
+      var note = getNoteById(noteId) || fallbackSnapshot;
+      if (!note) return null;
+
+      var card = document.createElement('div');
+      card.className = 'bot-note-card';
+
+      var header = document.createElement('div');
+      header.className = 'bot-note-header';
+
+      var titleEl = document.createElement('div');
+      titleEl.className = 'bot-note-title';
+      titleEl.textContent = (note.pinned ? '📌 ' : '') + note.title;
+      header.appendChild(titleEl);
+
+      var badges = document.createElement('div');
+      badges.className = 'bot-note-badges';
+      var cat = document.createElement('span');
+      cat.className = 'badge badge-category';
+      cat.textContent = note.category || 'General';
+      badges.appendChild(cat);
+
+      if (note.isExample) {
+        var ex = document.createElement('span');
+        ex.className = 'badge badge-example';
+        ex.textContent = 'Example';
+        badges.appendChild(ex);
+      }
+      header.appendChild(badges);
+      card.appendChild(header);
+
+      var bodyEl = document.createElement('div');
+      bodyEl.className = 'bot-note-body';
+      bodyEl.textContent = note.body;
+      card.appendChild(bodyEl);
+
+      if (getNoteById(note.id)) {
+        var actions = document.createElement('div');
+        actions.className = 'bot-card-actions';
+
+        var readBtn = document.createElement('button');
+        readBtn.type = 'button';
+        readBtn.className = 'mini-action-btn';
+        readBtn.textContent = '🔊 Read Aloud';
+        readBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live) playNoteAloud(live);
+        });
+        actions.appendChild(readBtn);
+
+        var editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'mini-action-btn';
+        editBtn.textContent = '✏️ Edit';
+        editBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live) openNoteModal(live);
+        });
+        actions.appendChild(editBtn);
+
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'mini-action-btn danger';
+        delBtn.textContent = '🗑️ Delete';
+        delBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live) {
+            requestDeleteNote(live, function (removed) {
+              appendBotMessage('🗑️ Deleted note: "' + removed.title + '"');
+            });
+          } else {
+            showToast('This note was already deleted.', 'info');
+          }
+        });
+        actions.appendChild(delBtn);
+
+        card.appendChild(actions);
+      }
+
+      return card;
+    }
+
+    function renderChatMessageDOM(entry) {
+      var wrapper = document.createElement('div');
+      wrapper.className = 'chat-msg ' + (entry.role === 'user' ? 'user' : 'bot');
+
+      var bubble = document.createElement('div');
+      bubble.className = 'chat-bubble';
+      bubble.textContent = entry.text;
+      wrapper.appendChild(bubble);
+
+      if (entry.noteIds && entry.noteIds.length) {
+        var cardsWrap = document.createElement('div');
+        cardsWrap.className = 'bot-cards';
+        for (var i = 0; i < entry.noteIds.length; i++) {
+          var snap = entry.snapshots && entry.snapshots[i] ? entry.snapshots[i] : null;
+          var card = createBotCardElement(entry.noteIds[i], snap);
+          if (card) cardsWrap.appendChild(card);
+        }
+        if (cardsWrap.children.length) wrapper.appendChild(cardsWrap);
+      }
+
+      if (entry.suggestions && entry.suggestions.length) {
+        var sugRow = document.createElement('div');
+        sugRow.className = 'bot-card-actions';
+        for (var s = 0; s < entry.suggestions.length; s++) {
+          (function (sug) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'mini-action-btn' + (sug.primary ? ' primary' : '');
+            btn.textContent = sug.label;
+            btn.addEventListener('click', function () {
+              handleSuggestionClick(sug);
+            });
+            sugRow.appendChild(btn);
+          })(entry.suggestions[s]);
+        }
+        wrapper.appendChild(sugRow);
+      }
+
+      var meta = document.createElement('div');
+      meta.className = 'chat-meta';
+      meta.textContent =
+        (entry.role === 'user' ? 'You' : 'Notes Bot') +
+        ' • ' +
+        new Date(entry.ts || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      wrapper.appendChild(meta);
+
+      dom.chatMessages.appendChild(wrapper);
+    }
+
+    function appendMessage(entry, skipPersist) {
+      renderChatMessageDOM(entry);
+      if (!skipPersist) {
+        state.chatHistory.push(entry);
+        if (state.chatHistory.length > MAX_CHAT_HISTORY) {
+          state.chatHistory = state.chatHistory.slice(-MAX_CHAT_HISTORY);
+        }
+        persistState();
+      }
+      dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+    }
+
+    function appendUserMessage(text) {
+      appendMessage({ role: 'user', text: text, ts: Date.now() });
+    }
+
+    function appendBotMessage(text, options) {
+      var opts = options || {};
+      var snapshots = (opts.notes || []).map(function (n) {
+        return { id: n.id, title: n.title, body: n.body, category: n.category, pinned: n.pinned, isExample: n.isExample };
+      });
+      var noteIds = (opts.notes || []).map(function (n) { return n.id; });
+      if (noteIds.length) ui.lastBotResultIds = noteIds.slice();
+      appendMessage({
+        role: 'bot',
+        text: text,
+        noteIds: noteIds,
+        snapshots: snapshots,
+        suggestions: opts.suggestions || [],
+        ts: Date.now()
+      });
+    }
+
+    function handleSuggestionClick(sug) {
+      if (sug.action === 'save_raw') {
+        var note = createNote({ body: sug.payload });
+        appendBotMessage('✅ Saved note!', { notes: [note] });
+      } else if (sug.action === 'format_raw') {
+        var structured = structureRoughText(sug.payload);
+        var formattedNote = createNote(structured);
+        appendBotMessage('✨ Structured into bullet points and saved!', { notes: [formattedNote] });
+      } else if (sug.action === 'search_raw') {
+        executeBotCommand('search ' + sug.payload, true);
+      } else if (sug.action === 'read_id') {
+        var target = getNoteById(sug.noteId);
+        if (target) {
+          playNoteAloud(target);
+        } else {
+          showToast('Note no longer exists.', 'warning');
+        }
+      } else if (sug.action === 'delete_id') {
+        var delTarget = getNoteById(sug.noteId);
+        if (delTarget) {
+          requestDeleteNote(delTarget, function (removed) {
+            appendBotMessage('🗑️ Deleted note: "' + removed.title + '"');
+          });
+        }
+      } else if (sug.action === 'run_cmd') {
+        executeBotCommand(sug.command, false);
+      }
+    }
+
+    function resolveTargetNotes(query) {
+      var ordered = sortNotesList(state.notes, 'pinned-newest');
+      if (!ordered.length) return [];
+
+      var q = String(query || '').trim();
+      if (!q) return [getLatestNote()];
+
+      // Index reference (#1, 1, note 2, first, पहला)
+      var numMatch = q.match(/^(?:#|note\s*)?(\d+)$/i);
+      if (numMatch) {
+        var idx = parseInt(numMatch[1], 10) - 1;
+        if (ui.lastBotResultIds.length > idx && idx >= 0) {
+          var fromLast = getNoteById(ui.lastBotResultIds[idx]);
+          if (fromLast) return [fromLast];
+        }
+        if (idx >= 0 && idx < ordered.length) return [ordered[idx]];
+        return [];
+      }
+
+      if (/^(?:latest|last|newest|aakhri|taaza|आखिरी|ताज़ा|नया)$/i.test(q)) {
+        return [getLatestNote()];
+      }
+      if (/^(?:first|1st|पहला)$/i.test(q)) {
+        var firstRef = ui.lastBotResultIds[0] ? getNoteById(ui.lastBotResultIds[0]) : ordered[0];
+        return firstRef ? [firstRef] : [];
+      }
+
+      // Title exact / prefix match first, then general search
+      var lower = q.toLowerCase();
+      var exact = ordered.filter(function (n) {
+        return n.title.toLowerCase() === lower;
+      });
+      if (exact.length) return exact;
+
+      return searchNotesList(ordered, q);
+    }
+
+    function buildHelpText(lang) {
+      if (lang === 'hi') {
+        return (
+          '🤖 नोट्स बॉट कमांड्स (हिंदी / Hinglish / English):\n\n' +
+          '📝 नोट सेव करें:\n' +
+          '• नोट सेव करो: शाम को दूध लाना है #shopping\n' +
+          '• save karo: kal 10am meeting hai\n\n' +
+          '✨ अव्यवस्थित पाठ को बुलेट पॉइंट्स में बदलें:\n' +
+          '• बुलेट बनाओ: <लंबा पाठ पेस्ट करें>\n' +
+          '• format: <rough text>\n\n' +
+          '🔍 खोजें व देखें:\n' +
+          '• सभी नोट दिखाओ / list notes\n' +
+          '• खोजो सुबह / search grocery\n\n' +
+          '🔊 पढ़कर सुनाएं:\n' +
+          '• आखिरी नोट पढ़ो / read latest\n' +
+          '• पढ़ो सुबह (या किसी नोट का नाम)\n\n' +
+          '🗑️ हटाएं (कन्फर्मेशन के साथ):\n' +
+          '• हटाओ grocery / delete 1'
+        );
+      }
+      return (
+        '🤖 Notes Bot Commands (English / Hinglish / हिंदी):\n\n' +
+        '📝 Save a note:\n' +
+        '• save: Buy milk and coffee #shopping\n' +
+        '• save karo: kal subah 9am dentist hai\n' +
+        '• नोट सेव करो: आज शाम मीटिंग है\n\n' +
+        '✨ Turn rough text into bullet-point notes:\n' +
+        '• format: <paste messy paragraph>\n' +
+        '• bullet banao: ...  |  बुलेट बनाओ: ...\n\n' +
+        '📋 List & 🔍 Search:\n' +
+        '• list notes  |  saare notes  |  सभी नोट दिखाओ\n' +
+        '• search grocery  |  dhundo meeting  |  खोजो सुबह\n\n' +
+        '🔊 Read Aloud (auto hi-IN / en-US):\n' +
+        '• read latest  |  read grocery  |  आखिरी नोट पढ़ो\n\n' +
+        '🗑️ Delete (with confirmation):\n' +
+        '• delete grocery  |  hatao 1  |  हटाओ 1'
+      );
+    }
+
+    function executeBotCommand(rawInput, skipUserEcho) {
+      var trimmed = String(rawInput || '').trim();
+      if (!trimmed) return;
+
+      if (!skipUserEcho) {
+        appendUserMessage(trimmed);
+      }
+
+      var cmd = parseBotCommand(trimmed);
+
+      if (cmd.intent === 'audio_stop') {
+        stopSpeech();
+        appendBotMessage('⏹️ Stopped audio playback.');
+        return;
+      }
+      if (cmd.intent === 'audio_pause') {
+        if (ui.tts.status === 'playing') {
+          pauseOrResumeSpeech();
+          appendBotMessage('⏸️ Paused Read-Aloud.');
+        } else {
+          appendBotMessage('Audio is not currently playing.');
+        }
+        return;
+      }
+      if (cmd.intent === 'audio_resume') {
+        if (ui.tts.status === 'paused') {
+          pauseOrResumeSpeech();
+          appendBotMessage('▶️ Resumed Read-Aloud.');
+        } else {
+          var latest = getLatestNote();
+          if (latest && playNoteAloud(latest)) {
+            appendBotMessage('🔊 Reading "' + latest.title + '" aloud.');
+          } else {
+            appendBotMessage('Nothing paused to resume.');
+          }
+        }
+        return;
+      }
+
+      if (cmd.intent === 'help') {
+        appendBotMessage(buildHelpText(cmd.lang));
+        return;
+      }
+
+      if (cmd.intent === 'greeting') {
+        appendBotMessage(
+          'Namaste! 👋 Main Notes Bot hoon. You can save notes, paste rough text to turn it into clean bullet points, search, read aloud, or delete notes in English, Hinglish, or हिंदी.',
+          {
+            suggestions: [
+              { label: '📋 List Notes', action: 'run_cmd', command: 'list notes' },
+              { label: '🔊 Read Latest', action: 'run_cmd', command: 'read latest' },
+              { label: '❓ Help', action: 'run_cmd', command: 'help' }
+            ]
+          }
+        );
+        return;
+      }
+
+      if (cmd.intent === 'save') {
+        if (!cmd.payload) {
+          appendBotMessage('Please include the note text after "save:", e.g. save: Call Mom at 6pm #personal');
+          return;
+        }
+        var payload = cmd.payload;
+        var title = '';
+        var body = payload;
+        var pipeMatch = payload.match(/^([^|\n]{2,60})\s*\|\s*([\s\S]+)$/);
+        if (pipeMatch) {
+          title = pipeMatch[1].trim();
+          body = pipeMatch[2].trim();
+        } else if (payload.indexOf('\n') !== -1) {
+          var splitLines = payload.split(/\r?\n/);
+          if (splitLines[0].trim().length <= 60 && splitLines.slice(1).join('\n').trim()) {
+            title = splitLines[0].trim();
+            body = splitLines.slice(1).join('\n').trim();
+          }
+        }
+        var saved = createNote({ title: title, body: body });
+        appendBotMessage('✅ Note saved to your offline library!', { notes: [saved] });
+        return;
+      }
+
+      if (cmd.intent === 'format' || cmd.intent === 'format_auto') {
+        if (!cmd.payload) {
+          appendBotMessage('Paste your rough text after "format:", e.g.\nformat: team meeting at 10am review slides, buy markers, email Priya before 5pm');
+          return;
+        }
+        var structured = structureRoughText(cmd.payload);
+        var created = createNote(structured);
+        var prefixMsg =
+          cmd.intent === 'format_auto'
+            ? '✨ Detected rough text — cleaned into ' + structured.bulletCount + ' structured bullet points & saved!'
+            : '✨ Formatted into ' + structured.bulletCount + ' clean bullet points & saved!';
+        appendBotMessage(prefixMsg, { notes: [created] });
+        return;
+      }
+
+      if (cmd.intent === 'list') {
+        var ordered = sortNotesList(state.notes, 'pinned-newest');
+        if (cmd.filter === 'pinned') {
+          ordered = ordered.filter(function (n) { return Boolean(n.pinned); });
+        } else if (cmd.filter) {
+          ordered = searchNotesList(ordered, cmd.filter);
+        }
+        if (!ordered.length) {
+          appendBotMessage('No notes found' + (cmd.filter ? ' matching "' + cmd.filter + '"' : '') + '. Try creating one with "save: ..."!');
+          return;
+        }
+        var shown = ordered.slice(0, 6);
+        var extra = ordered.length > 6 ? ' (showing top 6 of ' + ordered.length + ' — see Notes Library for all)' : '';
+        appendBotMessage('📒 Found ' + ordered.length + ' note' + (ordered.length === 1 ? '' : 's') + extra + ':', {
+          notes: shown
+        });
+        return;
+      }
+
+      if (cmd.intent === 'search') {
+        if (!cmd.query) {
+          appendBotMessage('What should I search for? Try "search grocery" or "खोजो सुबह".');
+          return;
+        }
+        var matches = sortNotesList(searchNotesList(state.notes, cmd.query), 'pinned-newest');
+        if (!matches.length) {
+          appendBotMessage('🔍 No notes matched "' + cmd.query + '".');
+          return;
+        }
+        appendBotMessage('🔍 Found ' + matches.length + ' matching note' + (matches.length === 1 ? '' : 's') + ' for "' + cmd.query + '":', {
+          notes: matches.slice(0, 6)
+        });
+        return;
+      }
+
+      if (cmd.intent === 'read') {
+        var targets = resolveTargetNotes(cmd.query);
+        if (!targets.length) {
+          appendBotMessage('🔊 Could not find a matching note to read' + (cmd.query ? ' for "' + cmd.query + '"' : '') + '.');
+          return;
+        }
+        var chosen = targets[0];
+        var ok = playNoteAloud(chosen);
+        if (ok) {
+          var lang = detectSpeechLang(chosen.title + ' ' + chosen.body, ui.tts.voices);
+          appendBotMessage('🔊 Reading aloud (' + lang + '): "' + chosen.title + '"', { notes: [chosen] });
+        } else {
+          appendBotMessage('⚠️ Read-Aloud (speechSynthesis) is not available in this browser/WebView. Here is the note text:', {
+            notes: [chosen]
+          });
+        }
+        return;
+      }
+
+      if (cmd.intent === 'delete') {
+        if (!cmd.query) {
+          appendBotMessage('Which note should I delete? Try "delete latest" or "delete grocery".');
+          return;
+        }
+        var delMatches = resolveTargetNotes(cmd.query);
+        if (!delMatches.length) {
+          appendBotMessage('🗑️ No note matched "' + cmd.query + '" to delete.');
+          return;
+        }
+        if (delMatches.length === 1) {
+          var single = delMatches[0];
+          appendBotMessage('Confirm deletion for "' + single.title + '" in the dialog.', { notes: [single] });
+          requestDeleteNote(single, function (removed) {
+            appendBotMessage('🗑️ Deleted "' + removed.title + '".');
+          });
+          return;
+        }
+        var suggestions = delMatches.slice(0, 4).map(function (n) {
+          return {
+            label: '🗑️ Delete "' + (n.title.length > 26 ? n.title.slice(0, 24) + '…' : n.title) + '"',
+            action: 'delete_id',
+            noteId: n.id
+          };
+        });
+        appendBotMessage('Multiple notes matched "' + cmd.query + '". Tap the one you want to delete:', {
+          notes: delMatches.slice(0, 4),
+          suggestions: suggestions
+        });
+        return;
+      }
+
+      // Short unprefixed message -> offer 1-tap Save, Format, or Search
+      appendBotMessage('Would you like to save "' + trimmed + '" as a note or search for it?', {
+        suggestions: [
+          { label: '💾 Save as Note', action: 'save_raw', payload: trimmed, primary: true },
+          { label: '✨ Format as Bullets', action: 'format_raw', payload: trimmed },
+          { label: '🔍 Search Notes', action: 'search_raw', payload: trimmed }
+        ]
+      });
+    }
+
+    function renderInitialChat() {
+      dom.chatMessages.innerHTML = '';
+      if (!state.chatHistory.length) {
+        appendBotMessage(
+          'Welcome to Notes Bot! 🤖\nI work 100% offline in English, Hinglish, and हिंदी.\n\n• Save notes: "save: Buy milk" or "नोट सेव करो: शाम को दवा लाना"\n• Clean rough text: paste messy text or type "format: ..."\n• Search, List, Read Aloud (auto EN / HI), or Delete with confirmation.\n\n2 labeled sample notes (English & हिंदी) are already loaded for you to test!',
+          {
+            suggestions: [
+              { label: '📋 Show Sample Notes', action: 'run_cmd', command: 'list notes', primary: true },
+              { label: '🔊 Read Latest Aloud', action: 'run_cmd', command: 'read latest' },
+              { label: '🇮🇳 हिंदी कमांड्स', action: 'run_cmd', command: 'हिंदी मदद' }
+            ]
+          }
+        );
+      } else {
+        for (var i = 0; i < state.chatHistory.length; i++) {
+          renderChatMessageDOM(state.chatHistory[i]);
+        }
+        dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+      }
+    }
+
+    // Mic Dictation (Web Speech API)
+    function updateMicUI() {
+      dom.btnMicLang.textContent = state.micLang === 'hi-IN' ? 'HI' : 'EN';
+      dom.btnMic.classList.toggle('listening', ui.mic.listening);
+      dom.btnMic.classList.toggle('unavailable', !ui.mic.SpeechRec);
+      dom.btnMic.setAttribute('aria-label', ui.mic.listening ? 'Stop voice dictation' : 'Start voice dictation');
+    }
+
+    function toggleMicDictation() {
+      if (!ui.mic.SpeechRec) {
+        showToast(
+          'Voice dictation (SpeechRecognition) is unavailable in this browser/WebView. Use your keyboard mic instead.',
+          'warning'
+        );
+        return;
+      }
+
+      if (ui.mic.listening && ui.mic.recognition) {
+        try {
+          ui.mic.recognition.stop();
+        } catch (e) {}
+        ui.mic.listening = false;
+        updateMicUI();
+        return;
+      }
+
+      var baseText = dom.chatInput.value ? dom.chatInput.value.trimEnd() + ' ' : '';
+      var recognition = new ui.mic.SpeechRec();
+      recognition.lang = state.micLang;
+      recognition.interimResults = true;
+      recognition.continuous = false;
+
+      recognition.onstart = function () {
+        ui.mic.listening = true;
+        updateMicUI();
+        showToast('Listening (' + state.micLang + ')...', 'info');
+      };
+
+      recognition.onresult = function (event) {
+        var transcript = '';
+        for (var i = 0; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        dom.chatInput.value = baseText + transcript.trim();
+        autoResizeTextarea(dom.chatInput);
+      };
+
+      recognition.onerror = function (event) {
+        ui.mic.listening = false;
+        updateMicUI();
+        var err = event && event.error ? event.error : 'unknown';
+        if (err === 'not-allowed' || err === 'service-not-allowed') {
+          showToast('Microphone permission denied or unavailable here.', 'warning');
+        } else if (err === 'no-speech') {
+          showToast('No speech detected. Try speaking again.', 'info');
+        } else if (err !== 'aborted') {
+          showToast('Dictation error (' + err + '). Check offline speech support or use keyboard mic.', 'warning');
+        }
+      };
+
+      recognition.onend = function () {
+        ui.mic.listening = false;
+        ui.mic.recognition = null;
+        updateMicUI();
+      };
+
+      ui.mic.recognition = recognition;
+      try {
+        recognition.start();
+      } catch (err) {
+        ui.mic.listening = false;
+        updateMicUI();
+        showToast('Could not start voice dictation in this WebView.', 'warning');
+      }
+    }
+
+    function autoResizeTextarea(el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+    }
+
+    // Event Wiring
+    function bindEvents() {
+      dom.btnThemeToggle.addEventListener('click', function () {
+        applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      });
+
+      dom.btnHelpModal.addEventListener('click', function () {
+        dom.helpModalBackdrop.classList.remove('hidden');
+      });
+      dom.btnCloseHelpModal.addEventListener('click', function () {
+        dom.helpModalBackdrop.classList.add('hidden');
+      });
+      dom.btnDoneHelpModal.addEventListener('click', function () {
+        dom.helpModalBackdrop.classList.add('hidden');
+      });
+
+      dom.tabBot.addEventListener('click', function () { switchTab('bot'); });
+      dom.tabLibrary.addEventListener('click', function () { switchTab('library'); });
+
+      // Audio Player Controls
+      dom.btnTogglePlayerOptions.addEventListener('click', function () {
+        var collapsed = dom.audioPlayer.classList.toggle('collapsed');
+        dom.btnTogglePlayerOptions.setAttribute('aria-expanded', String(!collapsed));
+      });
+
+      dom.btnPlay.addEventListener('click', function () {
+        if (ui.tts.status === 'paused') {
+          pauseOrResumeSpeech();
+          return;
+        }
+        var target = (ui.tts.noteId && getNoteById(ui.tts.noteId)) || getLatestNote();
+        playNoteAloud(target);
+      });
+
+      dom.btnPauseResume.addEventListener('click', pauseOrResumeSpeech);
+      dom.btnStop.addEventListener('click', stopSpeech);
+
+      for (var i = 0; i < dom.speedBtns.length; i++) {
+        (function (btn) {
+          btn.addEventListener('click', function () {
+            var rate = Number(btn.getAttribute('data-rate'));
+            setSpeechRate(rate);
+          });
+        })(dom.speedBtns[i]);
+      }
+
+      dom.voiceSelect.addEventListener('change', function () {
+        state.voiceURI = dom.voiceSelect.value || 'auto';
+        persistState();
+        if (ui.tts.status === 'playing') {
+          ui.tts.sessionId += 1;
+          try { window.speechSynthesis.cancel(); } catch (e) {}
+          speakCurrentChunk();
+        } else {
+          updateAudioPlayerUI();
+        }
+      });
+
+      // Bot Chat Events
+      dom.chatForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var val = dom.chatInput.value.trim();
+        if (!val) return;
+        dom.chatInput.value = '';
+        autoResizeTextarea(dom.chatInput);
+        executeBotCommand(val, false);
+      });
+
+      dom.chatInput.addEventListener('input', function () {
+        autoResizeTextarea(dom.chatInput);
+      });
+
+      dom.chatInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          dom.chatForm.dispatchEvent(new Event('submit', { cancelable: true }));
+        }
+      });
+
+      dom.quickChips.addEventListener('click', function (e) {
+        var chip = e.target.closest('.chip-btn');
+        if (!chip) return;
+        var action = chip.getAttribute('data-action');
+        if (action === 'run') {
+          executeBotCommand(chip.getAttribute('data-command'), false);
+        } else if (action === 'template') {
+          var tpl = chip.getAttribute('data-template') || '';
+          dom.chatInput.value = tpl;
+          autoResizeTextarea(dom.chatInput);
+          dom.chatInput.focus();
+        }
+      });
+
+      dom.btnClearChat.addEventListener('click', function () {
+        openConfirmModal({
+          title: 'Clear Chat History',
+          message: 'Clear chat messages? Your saved notes in Notes Library will not be deleted.',
+          confirmText: 'Clear Chat',
+          onConfirm: function () {
+            state.chatHistory = [];
+            persistState();
+            renderInitialChat();
+            showToast('Chat cleared', 'info');
+          }
+        });
+      });
+
+      dom.btnMicLang.addEventListener('click', function () {
+        state.micLang = state.micLang === 'hi-IN' ? 'en-IN' : 'hi-IN';
+        persistState();
+        updateMicUI();
+        showToast('Dictation language: ' + (state.micLang === 'hi-IN' ? 'Hindi (hi-IN)' : 'English/Hinglish (en-IN)'), 'info');
+      });
+
+      dom.btnMic.addEventListener('click', toggleMicDictation);
+
+      // Library Events
+      dom.libSearchInput.addEventListener('input', function () {
+        ui.libSearch = dom.libSearchInput.value;
+        dom.btnClearSearch.classList.toggle('hidden', !ui.libSearch);
+        renderLibrary();
+      });
+
+      dom.btnClearSearch.addEventListener('click', function () {
+        ui.libSearch = '';
+        dom.libSearchInput.value = '';
+        dom.btnClearSearch.classList.add('hidden');
+        renderLibrary();
+      });
+
+      dom.libSortSelect.addEventListener('change', function () {
+        ui.libSort = dom.libSortSelect.value;
+        renderLibrary();
+      });
+
+      dom.btnNewNote.addEventListener('click', function () { openNoteModal(null); });
+      dom.btnEmptyCreate.addEventListener('click', function () { openNoteModal(null); });
+
+      dom.btnRestoreSamples.addEventListener('click', function () {
+        var samples = getSampleNotes();
+        for (var s = samples.length - 1; s >= 0; s--) {
+          state.notes.unshift(samples[s]);
+        }
+        persistState();
+        refreshCountsAndViews();
+        showToast('Restored Hindi & English sample notes', 'success');
+      });
+
+      dom.btnExportAllMd.addEventListener('click', function () { exportFilteredNotes('md'); });
+      dom.btnExportAllTxt.addEventListener('click', function () { exportFilteredNotes('txt'); });
+
+      // Note Editor Modal
+      dom.btnCloseNoteModal.addEventListener('click', closeNoteModal);
+      dom.btnCancelNoteModal.addEventListener('click', closeNoteModal);
+
+      dom.btnFormatInModal.addEventListener('click', function () {
+        var rawBody = dom.noteBodyInput.value.trim();
+        if (!rawBody) {
+          showToast('Paste or type some text first to structure it.', 'warning');
+          return;
+        }
+        var structured = structureRoughText(rawBody);
+        dom.noteBodyInput.value = structured.body;
+        if (!dom.noteTitleInput.value.trim()) {
+          dom.noteTitleInput.value = structured.title;
+        }
+        if (!dom.noteTagsInput.value.trim() && structured.tags.length) {
+          dom.noteTagsInput.value = structured.tags.join(', ');
+        }
+        if (dom.noteCategorySelect.value === 'General' && structured.category !== 'General') {
+          dom.noteCategorySelect.value = structured.category;
+        }
+        showToast('Structured into ' + structured.bulletCount + ' bullet points!', 'success');
+      });
+
+      dom.btnModalReadAloud.addEventListener('click', function () {
+        var id = dom.editNoteId.value;
+        var note = id ? getNoteById(id) : null;
+        if (note) playNoteAloud(note);
+      });
+
+      dom.noteEditorForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var id = dom.editNoteId.value;
+        var title = dom.noteTitleInput.value.trim();
+        var body = dom.noteBodyInput.value.trim();
+        if (!body) {
+          showToast('Note content cannot be empty.', 'warning');
+          return;
+        }
+        var category = dom.noteCategorySelect.value || 'General';
+        var tags = parseTagInput(dom.noteTagsInput.value);
+        var pinned = dom.notePinnedCheckbox.checked;
+
+        if (id) {
+          updateNote(id, { title: title, body: body, category: category, tags: tags, pinned: pinned });
+          showToast('Note updated', 'success');
+        } else {
+          createNote({ title: title, body: body, category: category, tags: tags, pinned: pinned });
+          showToast('Note created', 'success');
+        }
+        closeNoteModal();
+      });
+
+      // Confirm Modal
+      dom.btnCloseConfirmModal.addEventListener('click', closeConfirmModal);
+      dom.btnConfirmCancel.addEventListener('click', closeConfirmModal);
+      dom.btnConfirmOk.addEventListener('click', function () {
+        var cb = ui.confirmAction;
+        closeConfirmModal();
+        if (typeof cb === 'function') cb();
+      });
+
+      // Export Modal
+      dom.btnCloseExportModal.addEventListener('click', function () {
+        dom.exportModalBackdrop.classList.add('hidden');
+      });
+      dom.btnCopyExportText.addEventListener('click', function () {
+        var text = dom.exportPreviewTextarea.value;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(
+            function () { showToast('Copied exported text!', 'success'); },
+            function () {
+              dom.exportPreviewTextarea.select();
+              showToast('Select and copy text from preview box.', 'info');
+            }
+          );
+        } else {
+          dom.exportPreviewTextarea.select();
+          try {
+            document.execCommand('copy');
+            showToast('Copied exported text!', 'success');
+          } catch (err) {
+            showToast('Text selected — press Copy.', 'info');
+          }
+        }
+      });
+      dom.btnDownloadExportAgain.addEventListener('click', function () {
+        if (ui.lastExport) {
+          triggerDownload(ui.lastExport.filename, ui.lastExport.content, ui.lastExport.mime);
+        }
+      });
+
+      // Backdrop click & Escape key closes open modal
+      var backdrops = [
+        { el: dom.noteModalBackdrop, close: closeNoteModal },
+        { el: dom.confirmModalBackdrop, close: closeConfirmModal },
+        { el: dom.exportModalBackdrop, close: function () { dom.exportModalBackdrop.classList.add('hidden'); } },
+        { el: dom.helpModalBackdrop, close: function () { dom.helpModalBackdrop.classList.add('hidden'); } }
+      ];
+      for (var b = 0; b < backdrops.length; b++) {
+        (function (item) {
+          item.el.addEventListener('click', function (ev) {
+            if (ev.target === item.el) item.close();
+          });
+        })(backdrops[b]);
+      }
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+          if (!dom.confirmModalBackdrop.classList.contains('hidden')) closeConfirmModal();
+          else if (!dom.noteModalBackdrop.classList.contains('hidden')) closeNoteModal();
+          else if (!dom.exportModalBackdrop.classList.contains('hidden')) dom.exportModalBackdrop.classList.add('hidden');
+          else if (!dom.helpModalBackdrop.classList.contains('hidden')) dom.helpModalBackdrop.classList.add('hidden');
+        }
+      });
+    }
+
+    // Boot App
+    applyTheme(state.theme);
+    initAudioPlayer();
+    updateMicUI();
+    bindEvents();
+    refreshCountsAndViews();
+    renderInitialChat();
+  }
+
+  // Export pure helpers for Node verification if loaded via require()
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+      getSampleNotes: getSampleNotes,
+      containsDevanagari: containsDevanagari,
+      detectSpeechLang: detectSpeechLang,
+      extractTags: extractTags,
+      parseTagInput: parseTagInput,
+      inferCategory: inferCategory,
+      structureRoughText: structureRoughText,
+      looksLikeRoughText: looksLikeRoughText,
+      parseBotCommand: parseBotCommand,
+      cleanTextForSpeech: cleanTextForSpeech,
+      splitIntoSpeechChunks: splitIntoSpeechChunks,
+      formatNoteAsMarkdown: formatNoteAsMarkdown,
+      formatNoteAsText: formatNoteAsText,
+      searchNotesList: searchNotesList,
+      sortNotesList: sortNotesList
+    };
+  }
+})();
