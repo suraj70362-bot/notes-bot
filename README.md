@@ -1,55 +1,35 @@
 # Notes Bot
 
-An offline-first, mobile-friendly **Notes Bot** built with pure HTML, CSS, and vanilla JavaScript (`index.html`, `styles.css`, `app.js`). Zero build tools, full `localStorage` persistence, and optional user-provided Google Gemini AI support for PDFs and enhanced study notes.
+An offline-first, eye-comfort, mobile-friendly **Notes Bot** built with pure HTML, CSS, and vanilla JavaScript (`index.html`, `styles.css`, `templates.js`, `study.js`, `graph.js`, `app.js`, `features.js`). Zero build tools, full `localStorage` persistence, a calm soft-paper Light theme default (with Dark mode toggle), and optional user-provided Google Gemini AI integration.
 
 ## How to Open & Use
 
-1. Open [index.html](index.html) directly in any modern browser or Android WebView (or serve the folder locally if preferred).
-2. Two clearly labeled sample notes (**one in English**, **one in Hindi**) are pre-loaded on first launch so you can immediately test searching, editing, pinning, exporting, and Read-Aloud.
+1. Open [index.html](index.html) directly in any modern browser or Android WebView (or serve the folder locally).
+2. Two clearly labeled sample notes (**one in English**, **one in Hindi** with an example `[[Wiki-Link]]`) are pre-loaded on first launch.
 
-## Features
+## Navigation Tabs (`Bot` • `Library` • `Study` • `Map`)
 
-### 1. Bot Chat Tab (English, Hinglish, हिंदी)
-- **Save / Create Note:**
-  - `save: Call dentist tomorrow at 10am #personal`
-  - `save karo: kal subah 8 baje meeting hai`
-  - `नोट सेव करो: शाम को दूध और सब्ज़ी लाना है`
-- **Format Rough Text into Structured Bullet Points:**
-  - Prefix with `format:`, `bullet banao:`, `notes banao:`, `बुलेट बनाओ:`, or paste multi-line / long rough text directly into chat.
-  - Automatically separates key points (`•`) and action items (`- [ ]`), extracts `#tags`, and infers categories.
-- **List & Search Notes:**
-  - `list notes`, `saare notes`, `सभी नोट दिखाओ`
-  - `search grocery`, `dhundo meeting`, `खोजो सुबह`, or `#tag`
-- **Read Aloud:**
-  - `read latest`, `read grocery`, `आखिरी नोट पढ़ो`, `पढ़ो सुबह`
-  - Playback shortcuts: `pause`, `resume`, `stop` (`रुको`, `बंद करो`)
-- **Delete with In-Page Confirmation:**
-  - `delete grocery`, `hatao 1`, `हटाओ 1` (always asks via in-page dialog; never uses `alert()`, `confirm()`, or `prompt()`)
-- **File Upload & Style Presets:**
-  - Tap the paperclip button in the chat composer (or **Upload File** in Notes Library) to attach `.pdf`, `.txt`, `.md`, `.csv`, `.json`, or `.html` files (up to 10 MB).
-  - Choose a style preset (**Crystal Bullets**, **Quick Summary**, **Exam Q&A / Key Points**, or **Detailed Study Notes**) and click **Generate Notes** (or Send).
-  - Text files work 100% offline via `FileReader` and the built-in formatter; `.pdf` files are analyzed when your Gemini API key is configured.
-- **Quick Help Chips & Optional Voice Dictation:**
-  - Tap chips above the input box for instant commands or templates.
-  - Toggle `EN` / `HI` dictation language and tap the microphone button (`SpeechRecognition`), with a graceful in-page fallback notice when unsupported.
+### 1. Bot Tab (English, Hinglish, हिंदी)
+- **Commands:** Save (`save:`, `save karo:`, `नोट सेव करो:`), Format rough text (`format:`, `bullet banao:`, `बुलेट बनाओ:`, or direct paste), Search (`search`, `dhundo`, `खोजो`, `#tag`), List (`list notes`, `saare notes`, `सभी नोट दिखाओ`), Read Aloud (`read latest`, `आखिरी नोट पढ़ो`), Delete with in-page confirmation (`delete`, `hatao`, `हटाओ`).
+- **Active Sources & Grounded Q&A:** Tap **Sources** to select 1 or more notes, then ask questions strictly grounded in those sources with `[Source: Title, Section]` citations, or run **Multi-Note Summary** and **Podcast** recap.
+- **Explain Simply & Audio Overview:** One-tap **💡 Explain** (ELI5 breakdown) and **🎙️ Podcast** (2-speaker `Host A` / `Host B` conversational script via Web Speech API) on note cards and inside the editor.
+- **File Upload & Presets:** Attach `.pdf`, `.txt`, `.md`, `.csv`, `.json`, or `.html` files (up to 10 MB) and convert using **Crystal Bullets**, **Quick Summary**, **Exam Q&A / Key Points**, or **Detailed Study Notes**.
+- **Optional Voice Dictation:** `EN` / `HI` toggle with `SpeechRecognition` and graceful fallback notice.
 
-### 2. Optional Gemini AI Integration (Bring Your Own Key)
-- Tap **AI** in the top header to open **AI Settings**.
-- Paste your own Google Gemini API key (stored strictly in `localStorage` under `notes_bot_gemini_key_v1` — never hardcoded or uploaded elsewhere).
-- Select your model (default `gemini-2.5-flash`, `gemini-2.5-pro`, or a custom model ID) and preferred note output language (`Auto`, `English`, `Hindi`, `Hinglish`), then use **Test Connection** or **Clear Key** anytime.
-- Requests go directly to `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` using the `x-goog-api-key` header.
-- Leave the key empty (or clear it) to run completely offline.
+### 2. Library Tab (Cards • Table • Kanban)
+- **Views:** Switch cleanly between **Cards**, **Table** (sortable by Title, Category, Status, Due Cards, Updated), and **Kanban** (`To Study`, `Studying`, `Mastered` with tap move buttons & desktop drag-and-drop).
+- **Templates & Colors:** Create notes from 6 templates (*Exam Revision Notes*, *Meeting Notes*, *Daily Planner*, *Cornell Study Notes*, *Project Tracker*, *Simple Hindi Topic Notes*) and pick calm color labels.
+- **Split-View & Wiki-Links:** Insert `[[Note Title]]` links, view **Backlinks**, and toggle **Split Reference** in the editor to view uploaded raw source text or another note side-by-side.
+- **Export, Print/PDF & Workspace Backup:** Export individual or filtered notes as `.txt` or `.md`, open **Print / PDF** (`@media print`), or export/import full **JSON Backup / Restore** (explicitly excluding any Gemini API key).
 
-### 3. Notes Library Tab
-- Create, edit, pin/unpin, categorize (`General`, `Personal`, `Work`, `Study`, `Shopping`, `Ideas`), tag, search, and sort notes.
-- Toggle checklist items (`- [ ]`) directly on note cards.
-- Export individual notes or all filtered notes as `.txt` or `.md` (with an in-page copy/preview option).
+### 3. Study Tab (SM-2 Flashcards & MCQ Quiz)
+- **Due Today Badge:** Shows how many flashcards are scheduled for review today.
+- **Auto Flashcards & SM-2:** Generate Q/A flashcards from any note (via Gemini or offline extractor), flip, shuffle, edit/delete cards, and rate recall with **Again / Hard / Good / Easy** SM-2 scheduling persisted in `localStorage`.
+- **Practice Quiz (MCQs):** Generate 4-option MCQs with instant explanations, score tracking, and **Retry Wrong**.
 
-### 4. Built-in Read-Aloud Audio Player
-- Uses Web Speech API (`speechSynthesis`) with automatic language selection (`hi-IN` for Devanagari Hindi text, `en-US` / `en-IN` otherwise).
-- Includes **Play**, **Pause / Resume**, **Stop**, **Voice Selector**, and **Speed Control** (`0.75x`, `1.0x`, `1.25x`, `1.5x`).
-- Displays a clear fallback banner if `speechSynthesis` is unavailable.
+### 4. Map Tab (Interactive Graph View)
+- HTML5 Canvas network graph showing notes as nodes and `[[Wiki-Links]]` (solid) + shared `#tags` (dashed) as edges, with tag filter, pan/reset, and tap-to-preview actions.
 
-### 5. Responsive UI & Theme
-- Dark / Light theme toggle persisted in `localStorage`.
-- Mobile-friendly touch targets (`44px+`), clean typography with Devanagari support, and safe-area padding.
+### 5. Optional Gemini AI Settings
+- Tap **AI** in the header to paste your own Gemini API key (saved strictly in `localStorage` under `notes_bot_gemini_key_v1`, sent only via the `x-goog-api-key` header).
+- Choose `gemini-2.5-flash` (default), `gemini-2.5-pro`, `gemini-2.0-flash`, or a custom model ID, set preferred output language, **Test Connection**, or **Clear Key** anytime. Leave empty for 100% offline use.

@@ -99,6 +99,9 @@
           '• Carry reusable cloth bags near the door',
         category: 'Shopping',
         tags: ['example', 'groceries', 'errands'],
+        color: 'sage',
+        studyStatus: 'to-study',
+        rawSource: '',
         pinned: true,
         isExample: true,
         createdAt: now - 3600000,
@@ -111,9 +114,13 @@
           '• सुबह 6:30 बजे उठना और 15 मिनट हल्का व्यायाम करना\n' +
           '• चाय के साथ 20 मिनट किताब पढ़ना\n' +
           '- [ ] आज के तीन ज़रूरी काम डायरी में लिखना\n' +
-          '- [ ] रात 10:30 बजे से पहले फोन बंद करना',
+          '- [ ] रात 10:30 बजे से पहले फोन बंद करना\n' +
+          '• देखें: [[Example: Weekend Grocery & Errands]]',
         category: 'Personal',
         tags: ['example', 'hindi', 'routine'],
+        color: 'indigo',
+        studyStatus: 'studying',
+        rawSource: '',
         pinned: false,
         isExample: true,
         createdAt: now - 7200000,
@@ -1127,8 +1134,12 @@
 
       tabBot: document.getElementById('tabBot'),
       tabLibrary: document.getElementById('tabLibrary'),
+      tabStudy: document.getElementById('tabStudy'),
+      tabMap: document.getElementById('tabMap'),
       panelBot: document.getElementById('panelBot'),
       panelLibrary: document.getElementById('panelLibrary'),
+      panelStudy: document.getElementById('panelStudy'),
+      panelMap: document.getElementById('panelMap'),
       notesCountBadge: document.getElementById('notesCountBadge'),
 
       audioPlayer: document.getElementById('audioPlayer'),
@@ -1230,6 +1241,8 @@
       toastContainer: document.getElementById('toastContainer')
     };
 
+    var featuresCtrl = null;
+
     function loadInitialState() {
       var raw = safeStorageGet(STORAGE_KEY);
       if (raw) {
@@ -1238,12 +1251,15 @@
           if (parsed && Array.isArray(parsed.notes)) {
             return {
               initialized: true,
-              theme: parsed.theme === 'light' ? 'light' : 'dark',
+              theme: parsed.theme === 'dark' ? 'dark' : 'light',
               speechRate: Number(parsed.speechRate) >= 0.75 && Number(parsed.speechRate) <= 1.5 ? Number(parsed.speechRate) : 1,
               voiceURI: parsed.voiceURI || 'auto',
               micLang: parsed.micLang === 'hi-IN' ? 'hi-IN' : 'en-IN',
               geminiModel: parsed.geminiModel || DEFAULT_GEMINI_MODEL,
               geminiLanguage: parsed.geminiLanguage || 'auto',
+              libraryView: ['cards', 'table', 'kanban'].indexOf(parsed.libraryView) !== -1 ? parsed.libraryView : 'cards',
+              activeSourceIds: Array.isArray(parsed.activeSourceIds) ? parsed.activeSourceIds : [],
+              flashcards: Array.isArray(parsed.flashcards) ? parsed.flashcards : [],
               notes: parsed.notes,
               chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory.slice(-MAX_CHAT_HISTORY) : []
             };
@@ -1253,18 +1269,17 @@
         }
       }
 
-      var prefersLight =
-        window.matchMedia &&
-        window.matchMedia('(prefers-color-scheme: light)').matches;
-
       var initial = {
         initialized: true,
-        theme: prefersLight ? 'light' : 'dark',
+        theme: 'light',
         speechRate: 1,
         voiceURI: 'auto',
         micLang: 'en-IN',
         geminiModel: DEFAULT_GEMINI_MODEL,
         geminiLanguage: 'auto',
+        libraryView: 'cards',
+        activeSourceIds: [],
+        flashcards: [],
         notes: getSampleNotes(),
         chatHistory: []
       };
@@ -1281,6 +1296,9 @@
         micLang: state.micLang,
         geminiModel: state.geminiModel,
         geminiLanguage: state.geminiLanguage,
+        libraryView: state.libraryView || 'cards',
+        activeSourceIds: Array.isArray(state.activeSourceIds) ? state.activeSourceIds : [],
+        flashcards: Array.isArray(state.flashcards) ? state.flashcards : [],
         notes: state.notes,
         chatHistory: state.chatHistory.slice(-MAX_CHAT_HISTORY)
       };
@@ -1288,12 +1306,15 @@
     }
 
     function applyTheme(theme) {
-      state.theme = theme === 'light' ? 'light' : 'dark';
+      state.theme = theme === 'dark' ? 'dark' : 'light';
       dom.html.setAttribute('data-theme', state.theme);
       if (dom.themeMeta) {
-        dom.themeMeta.setAttribute('content', state.theme === 'light' ? '#ffffff' : '#090e1a');
+        dom.themeMeta.setAttribute('content', state.theme === 'dark' ? '#12151c' : '#fafaf7');
       }
       persistState();
+      if (featuresCtrl && ui.activeTab === 'map') {
+        featuresCtrl.onTabChanged('map');
+      }
     }
 
     function showToast(message, variant, actionLabel, onAction) {
@@ -1323,19 +1344,32 @@
     }
 
     function switchTab(tabName) {
-      ui.activeTab = tabName === 'library' ? 'library' : 'bot';
-      var isBot = ui.activeTab === 'bot';
+      var valid = ['bot', 'library', 'study', 'map'];
+      ui.activeTab = valid.indexOf(tabName) !== -1 ? tabName : 'bot';
 
-      dom.tabBot.classList.toggle('active', isBot);
-      dom.tabBot.setAttribute('aria-selected', String(isBot));
-      dom.panelBot.hidden = !isBot;
+      var mapTabs = [
+        { name: 'bot', btn: dom.tabBot, panel: dom.panelBot },
+        { name: 'library', btn: dom.tabLibrary, panel: dom.panelLibrary },
+        { name: 'study', btn: dom.tabStudy, panel: dom.panelStudy },
+        { name: 'map', btn: dom.tabMap, panel: dom.panelMap }
+      ];
+      for (var i = 0; i < mapTabs.length; i++) {
+        var t = mapTabs[i];
+        var active = ui.activeTab === t.name;
+        if (t.btn) {
+          t.btn.classList.toggle('active', active);
+          t.btn.setAttribute('aria-selected', String(active));
+        }
+        if (t.panel) {
+          t.panel.hidden = !active;
+        }
+      }
 
-      dom.tabLibrary.classList.toggle('active', !isBot);
-      dom.tabLibrary.setAttribute('aria-selected', String(!isBot));
-      dom.panelLibrary.hidden = isBot;
-
-      if (!isBot) {
+      if (ui.activeTab === 'library') {
         renderLibrary();
+      }
+      if (featuresCtrl) {
+        featuresCtrl.onTabChanged(ui.activeTab);
       }
     }
 
@@ -1363,6 +1397,9 @@
         body: String(fields.body || '').trim(),
         category: category,
         tags: tags,
+        color: fields.color || 'none',
+        studyStatus: fields.studyStatus || 'to-study',
+        rawSource: fields.rawSource ? String(fields.rawSource).slice(0, 24000) : '',
         pinned: Boolean(fields.pinned),
         isExample: Boolean(fields.isExample),
         createdAt: now,
@@ -1389,6 +1426,12 @@
       if (Array.isArray(fields.tags)) {
         note.tags = fields.tags;
       }
+      if (typeof fields.color === 'string') {
+        note.color = fields.color;
+      }
+      if (typeof fields.studyStatus === 'string') {
+        note.studyStatus = fields.studyStatus;
+      }
       if (typeof fields.pinned === 'boolean') {
         note.pinned = fields.pinned;
       }
@@ -1409,6 +1452,12 @@
       }
       if (idx === -1) return null;
       var removed = state.notes.splice(idx, 1)[0];
+      if (Array.isArray(state.activeSourceIds)) {
+        state.activeSourceIds = state.activeSourceIds.filter(function (sid) { return sid !== id; });
+      }
+      if (Array.isArray(state.flashcards)) {
+        state.flashcards = state.flashcards.filter(function (fc) { return fc.noteId !== id; });
+      }
       if (ui.tts.noteId === id) {
         stopSpeech();
       }
@@ -1421,6 +1470,9 @@
       dom.notesCountBadge.textContent = String(state.notes.length);
       if (ui.activeTab === 'library') {
         renderLibrary();
+      }
+      if (featuresCtrl) {
+        featuresCtrl.onNotesChanged();
       }
       updateAudioIdlePreview();
     }
@@ -1733,6 +1785,9 @@
       dom.noteBodyInput.value = isEdit ? note.body : '';
       dom.notePinnedCheckbox.checked = isEdit ? Boolean(note.pinned) : false;
       dom.btnModalReadAloud.classList.toggle('hidden', !isEdit);
+      if (featuresCtrl) {
+        featuresCtrl.onOpenNoteModal(note);
+      }
       dom.noteModalBackdrop.classList.remove('hidden');
       setTimeout(function () {
         dom.noteTitleInput.focus();
@@ -1875,6 +1930,32 @@
       }
     }
 
+    function appendInlineTextWithWikiLinks(targetEl, rawText) {
+      var cleaned = stripMarkdownBold(rawText);
+      var re = /\[\[([^[\]\n]+?)\]\]/g;
+      var lastIdx = 0;
+      var match;
+      while ((match = re.exec(cleaned)) !== null) {
+        if (match.index > lastIdx) {
+          targetEl.appendChild(document.createTextNode(cleaned.slice(lastIdx, match.index)));
+        }
+        (function (linkTitle) {
+          var linkBtn = document.createElement('button');
+          linkBtn.type = 'button';
+          linkBtn.className = 'wiki-link-btn';
+          linkBtn.textContent = '[[' + linkTitle + ']]';
+          linkBtn.addEventListener('click', function () {
+            if (featuresCtrl) featuresCtrl.openWikiLinkTarget(linkTitle);
+          });
+          targetEl.appendChild(linkBtn);
+        })(match[1].trim());
+        lastIdx = re.lastIndex;
+      }
+      if (lastIdx < cleaned.length) {
+        targetEl.appendChild(document.createTextNode(cleaned.slice(lastIdx)));
+      }
+    }
+
     function renderNoteBodyElement(note, customClass) {
       var container = document.createElement('div');
       container.className = customClass || 'note-card-body';
@@ -1904,7 +1985,7 @@
               updateNote(note.id, { body: allLines.join('\n') });
             });
             var span = document.createElement('span');
-            span.textContent = stripMarkdownBold(checkMatch[2]);
+            appendInlineTextWithWikiLinks(span, checkMatch[2]);
             label.appendChild(cb);
             label.appendChild(span);
             container.appendChild(label);
@@ -1931,7 +2012,7 @@
             marker.textContent = '•';
             var bText = document.createElement('span');
             bText.className = 'note-bullet-text';
-            bText.textContent = stripMarkdownBold(bulletMatch[1]);
+            appendInlineTextWithWikiLinks(bText, bulletMatch[1]);
             bRow.appendChild(marker);
             bRow.appendChild(bText);
             container.appendChild(bRow);
@@ -1947,7 +2028,7 @@
             nMarker.textContent = numMatch[1];
             var nText = document.createElement('span');
             nText.className = 'note-bullet-text';
-            nText.textContent = stripMarkdownBold(numMatch[2]);
+            appendInlineTextWithWikiLinks(nText, numMatch[2]);
             nRow.appendChild(nMarker);
             nRow.appendChild(nText);
             container.appendChild(nRow);
@@ -1956,7 +2037,7 @@
 
           var div = document.createElement('div');
           div.className = 'note-line';
-          div.textContent = stripMarkdownBold(rawLine);
+          appendInlineTextWithWikiLinks(div, rawLine);
           container.appendChild(div);
         })(i, lines[i]);
       }
@@ -1979,6 +2060,7 @@
           dom.emptyStateDesc.textContent = 'Try clearing your search or switching filter chips.';
           dom.btnRestoreSamples.classList.add('hidden');
         }
+        if (featuresCtrl) featuresCtrl.renderCustomLibraryView();
         return;
       }
 
@@ -1987,7 +2069,8 @@
       for (var i = 0; i < notes.length; i++) {
         (function (note) {
           var card = document.createElement('article');
-          card.className = 'note-card' + (note.pinned ? ' is-pinned' : '');
+          var colorCls = note.color && note.color !== 'none' ? ' note-color-' + note.color : '';
+          card.className = 'note-card' + (note.pinned ? ' is-pinned' : '') + colorCls;
 
           var head = document.createElement('div');
           head.className = 'note-card-head';
@@ -2017,6 +2100,12 @@
           catBadge.className = 'badge badge-category';
           catBadge.textContent = note.category || 'General';
           metaRow.appendChild(catBadge);
+
+          var stVal = note.studyStatus || 'to-study';
+          var statusBadge = document.createElement('span');
+          statusBadge.className = 'badge badge-status status-' + stVal;
+          statusBadge.textContent = stVal === 'mastered' ? 'Mastered' : (stVal === 'studying' ? 'Studying' : 'To Study');
+          metaRow.appendChild(statusBadge);
 
           if (note.isExample) {
             var exBadge = document.createElement('span');
@@ -2105,6 +2194,10 @@
           dom.notesGrid.appendChild(card);
         })(notes[i]);
       }
+
+      if (featuresCtrl) {
+        featuresCtrl.renderCustomLibraryView();
+      }
     }
 
     // Chat Rendering & Bot Logic
@@ -2176,6 +2269,26 @@
           if (live) openNoteModal(live);
         });
         actions.appendChild(editBtn);
+
+        var explainBtn = document.createElement('button');
+        explainBtn.type = 'button';
+        explainBtn.className = 'mini-action-btn';
+        explainBtn.textContent = '💡 Explain';
+        explainBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live && featuresCtrl) featuresCtrl.explainNoteSimply(live);
+        });
+        actions.appendChild(explainBtn);
+
+        var podcastBtn = document.createElement('button');
+        podcastBtn.type = 'button';
+        podcastBtn.className = 'mini-action-btn';
+        podcastBtn.textContent = '🎙️ Podcast';
+        podcastBtn.addEventListener('click', function () {
+          var live = getNoteById(note.id);
+          if (live && featuresCtrl) featuresCtrl.openPodcastRecap([live]);
+        });
+        actions.appendChild(podcastBtn);
 
         var txtBtn = document.createElement('button');
         txtBtn.type = 'button';
@@ -2590,6 +2703,12 @@
         return;
       }
 
+      // Source-grounded Q&A when Active Sources are selected
+      if (featuresCtrl && featuresCtrl.getActiveSourcesCount() > 0 && (cmd.intent === 'unknown' || cmd.intent === 'format_auto')) {
+        featuresCtrl.answerActiveSourcesQuestion(trimmed);
+        return;
+      }
+
       // Short unprefixed message -> offer 1-tap Save, Format, or Search
       appendBotMessage('Would you like to save "' + trimmed + '" as a note or search for it?', {
         suggestions: [
@@ -2689,6 +2808,9 @@
         preset: opts.preset || ui.activePreset,
         titleHint: opts.titleHint || ''
       });
+      if (opts.sourceFilename) {
+        structured.rawSource = String(rawText || '').slice(0, 24000);
+      }
       if (opts.sourceTags && opts.sourceTags.length) {
         var seen = {};
         var merged = [];
@@ -2740,6 +2862,9 @@
           removeLoadingBubble(loadingEl);
           ui.aiBusy = false;
           var parsedNote = parseGeminiNoteResponse(json, opts.titleHint || '', opts.sourceTags || []);
+          if (opts.sourceFilename) {
+            parsedNote.rawSource = String(opts.rawText || '').slice(0, 24000);
+          }
           var created = createNote(parsedNote);
           var prefix = opts.sourceFilename
             ? '✨ Gemini converted "' + opts.sourceFilename + '" (' + PRESET_CONFIG[preset].label + ') & saved!'
@@ -2882,6 +3007,7 @@
             removeLoadingBubble(loadingEl);
             ui.aiBusy = false;
             var parsedNote = parseGeminiNoteResponse(json, titleHint || att.name, sourceTags);
+            parsedNote.rawSource = 'PDF File: ' + att.name + ' (' + att.sizeLabel + ')';
             var created = createNote(parsedNote);
             appendBotMessage('📄✨ Gemini extracted structured notes from "' + att.name + '" & saved to Notes Library!', {
               notes: [created]
@@ -3345,12 +3471,29 @@
         var category = dom.noteCategorySelect.value || 'General';
         var tags = parseTagInput(dom.noteTagsInput.value);
         var pinned = dom.notePinnedCheckbox.checked;
+        var extra = featuresCtrl ? featuresCtrl.getEditorFields() : {};
 
         if (id) {
-          updateNote(id, { title: title, body: body, category: category, tags: tags, pinned: pinned });
+          updateNote(id, {
+            title: title,
+            body: body,
+            category: category,
+            tags: tags,
+            pinned: pinned,
+            color: extra.color,
+            studyStatus: extra.studyStatus
+          });
           showToast('Note updated', 'success');
         } else {
-          createNote({ title: title, body: body, category: category, tags: tags, pinned: pinned });
+          createNote({
+            title: title,
+            body: body,
+            category: category,
+            tags: tags,
+            pinned: pinned,
+            color: extra.color,
+            studyStatus: extra.studyStatus
+          });
           showToast('Note created', 'success');
         }
         closeNoteModal();
@@ -3413,6 +3556,7 @@
 
       document.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') {
+          if (featuresCtrl && featuresCtrl.closeExtraModalsOnEscape()) return;
           if (!dom.confirmModalBackdrop.classList.contains('hidden')) closeConfirmModal();
           else if (!dom.noteModalBackdrop.classList.contains('hidden')) closeNoteModal();
           else if (!dom.exportModalBackdrop.classList.contains('hidden')) dom.exportModalBackdrop.classList.add('hidden');
@@ -3429,6 +3573,46 @@
     initAudioPlayer();
     updateMicUI();
     bindEvents();
+
+    if (typeof window !== 'undefined' && window.NotesBotFeatures) {
+      featuresCtrl = window.NotesBotFeatures.init({
+        getState: function () { return state; },
+        getActiveTab: function () { return ui.activeTab; },
+        persistState: persistState,
+        applyTheme: applyTheme,
+        getNoteById: getNoteById,
+        createNote: createNote,
+        updateNote: updateNote,
+        deleteNoteById: deleteNoteById,
+        getFilteredLibraryNotes: getFilteredLibraryNotes,
+        renderLibrary: renderLibrary,
+        refreshCountsAndViews: refreshCountsAndViews,
+        openNoteModal: openNoteModal,
+        closeNoteModal: closeNoteModal,
+        requestDeleteNote: requestDeleteNote,
+        openConfirmModal: openConfirmModal,
+        triggerDownload: triggerDownload,
+        playNoteAloud: playNoteAloud,
+        stopSpeech: stopSpeech,
+        appendUserMessage: appendUserMessage,
+        appendBotMessage: appendBotMessage,
+        appendLoadingBubble: appendLoadingBubble,
+        removeLoadingBubble: removeLoadingBubble,
+        showToast: showToast,
+        switchTab: switchTab,
+        containsDevanagari: containsDevanagari,
+        parseGeminiNoteResponse: parseGeminiNoteResponse,
+        callGemini: callGeminiGenerate,
+        getGeminiConfig: function () {
+          return {
+            apiKey: getStoredGeminiKey(),
+            model: state.geminiModel || DEFAULT_GEMINI_MODEL,
+            language: state.geminiLanguage || 'auto'
+          };
+        }
+      });
+    }
+
     refreshCountsAndViews();
     renderInitialChat();
   }

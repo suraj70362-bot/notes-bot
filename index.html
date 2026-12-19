@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#fafaf7" />
   <title>Notes Bot — Offline Smart Notes</title>
   <link
     rel="icon"
@@ -88,7 +88,7 @@
     </header>
 
     <!-- Primary Tab Navigation -->
-    <nav class="tab-bar" role="tablist" aria-label="App Sections">
+    <nav class="tab-bar tab-bar-4" role="tablist" aria-label="App Sections">
       <button
         type="button"
         id="tabBot"
@@ -98,10 +98,10 @@
         aria-controls="panelBot"
         data-tab="bot"
       >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
         </svg>
-        <span>Bot Chat</span>
+        <span>Bot</span>
       </button>
       <button
         type="button"
@@ -112,12 +112,47 @@
         aria-controls="panelLibrary"
         data-tab="library"
       >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
         </svg>
-        <span>Notes Library</span>
+        <span>Library</span>
         <span class="tab-badge" id="notesCountBadge">0</span>
+      </button>
+      <button
+        type="button"
+        id="tabStudy"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panelStudy"
+        data-tab="study"
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+          <path d="M6 12v5c3 3 9 3 12 0v-5" />
+        </svg>
+        <span>Study</span>
+        <span class="tab-badge hidden" id="studyDueBadge">0</span>
+      </button>
+      <button
+        type="button"
+        id="tabMap"
+        class="tab-btn"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panelMap"
+        data-tab="map"
+      >
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="6" cy="6" r="3" />
+          <circle cx="18" cy="6" r="3" />
+          <circle cx="12" cy="18" r="3" />
+          <line x1="8.5" y1="7.5" x2="10.8" y2="15.3" />
+          <line x1="15.5" y1="7.5" x2="13.2" y2="15.3" />
+          <line x1="9" y1="6" x2="15" y2="6" />
+        </svg>
+        <span>Map</span>
       </button>
     </nav>
 
@@ -204,9 +239,21 @@
         aria-labelledby="tabBot"
       >
         <div class="bot-subheader">
-          <span class="bot-hint">Try: <code>save: Buy milk</code> • <code>format: ...</code> • <code>नोट दिखाओ</code></span>
+          <div class="bot-source-controls">
+            <button type="button" id="btnOpenSources" class="btn-chip-compact" title="Select notes to chat with and cite">
+              📚 Sources (<span id="activeSourcesCount">0</span>)
+            </button>
+            <button type="button" id="btnSynthesizeSources" class="btn-chip-compact hidden" title="Synthesize selected notes into one summary">
+              ✨ Multi-Note Summary
+            </button>
+            <button type="button" id="btnPodcastSources" class="btn-chip-compact hidden" title="Generate 2-speaker podcast recap">
+              🎙️ Podcast
+            </button>
+          </div>
           <button type="button" id="btnClearChat" class="text-btn">Clear chat</button>
         </div>
+
+        <div class="active-sources-bar hidden" id="activeSourcesBar" aria-label="Active chat sources"></div>
 
         <div class="chat-messages" id="chatMessages" role="log" aria-live="polite"></div>
 
@@ -339,12 +386,28 @@
                 <line x1="12" y1="5" x2="12" y2="19" />
                 <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-              <span>New Note</span>
+              <span>New</span>
             </button>
-            <button type="button" id="btnLibraryUpload" class="btn-secondary" title="Upload PDF or text file to generate notes">📎 Upload File</button>
-            <button type="button" id="btnExportAllMd" class="btn-secondary" title="Export visible notes as Markdown">Export .md</button>
-            <button type="button" id="btnExportAllTxt" class="btn-secondary" title="Export visible notes as Plain Text">Export .txt</button>
+            <div class="view-switcher" role="group" aria-label="Library view mode">
+              <button type="button" id="btnViewCards" class="view-btn active" data-view="cards">Cards</button>
+              <button type="button" id="btnViewTable" class="view-btn" data-view="table">Table</button>
+              <button type="button" id="btnViewKanban" class="view-btn" data-view="kanban">Kanban</button>
+            </div>
+            <button type="button" id="btnLibMoreMenu" class="btn-secondary" aria-expanded="false" aria-controls="libMoreDrawer" title="Import, Export, Print & Backup tools">
+              More ▾
+            </button>
           </div>
+        </div>
+
+        <div class="lib-more-drawer hidden" id="libMoreDrawer" aria-label="Library import, export, and backup actions">
+          <button type="button" id="btnLibraryUpload" class="btn-secondary">📎 Upload File</button>
+          <button type="button" id="btnExportAllMd" class="btn-secondary">⬇ Export .md</button>
+          <button type="button" id="btnExportAllTxt" class="btn-secondary">⬇ Export .txt</button>
+          <button type="button" id="btnPrintLibrary" class="btn-secondary">🖨️ Print / PDF</button>
+          <button type="button" id="btnBackupJson" class="btn-secondary">💾 Backup JSON</button>
+          <button type="button" id="btnRestoreJson" class="btn-secondary">📂 Restore JSON</button>
+          <input type="file" id="backupRestoreInput" accept=".json,application/json" hidden />
+        </div>
         </div>
 
         <div class="library-filters">
@@ -362,6 +425,24 @@
 
         <div class="notes-grid" id="notesGrid"></div>
 
+        <div class="notes-table-wrap hidden" id="notesTableWrap">
+          <table class="notes-table" id="notesTable">
+            <thead>
+              <tr>
+                <th><button type="button" class="th-sort-btn" data-sort="title">Title</button></th>
+                <th><button type="button" class="th-sort-btn" data-sort="category">Category</button></th>
+                <th><button type="button" class="th-sort-btn" data-sort="status">Status</button></th>
+                <th><button type="button" class="th-sort-btn" data-sort="due">Due</button></th>
+                <th><button type="button" class="th-sort-btn" data-sort="updated">Updated</button></th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="notesTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="kanban-board hidden" id="notesKanbanBoard"></div>
+
         <div class="empty-state hidden" id="libEmptyState">
           <div class="empty-icon" aria-hidden="true">📒</div>
           <h2 id="emptyStateTitle">No notes found</h2>
@@ -372,24 +453,177 @@
           </div>
         </div>
       </section>
+
+      <!-- TAB 3: STUDY (FLASHCARDS SM-2 & PRACTICE QUIZ) -->
+      <section
+        id="panelStudy"
+        class="tab-panel study-panel"
+        role="tabpanel"
+        aria-labelledby="tabStudy"
+        hidden
+      >
+        <div class="study-toolbar">
+          <div class="study-source-group">
+            <label for="studyNoteSelect" class="sr-only">Choose note for study</label>
+            <select id="studyNoteSelect" class="form-control study-select" aria-label="Study note source">
+              <option value="due">All Due Flashcards</option>
+            </select>
+          </div>
+          <div class="study-gen-actions">
+            <button type="button" id="btnGenFlashcards" class="btn-primary">🃏 Make Cards</button>
+            <button type="button" id="btnGenQuiz" class="btn-secondary">📝 Make Quiz</button>
+          </div>
+        </div>
+
+        <div class="study-mode-bar">
+          <div class="view-switcher" role="group" aria-label="Study mode">
+            <button type="button" id="btnStudyModeCards" class="view-btn active">Flashcards (SM-2)</button>
+            <button type="button" id="btnStudyModeQuiz" class="view-btn">Practice Quiz (MCQs)</button>
+          </div>
+          <span class="study-summary-pill" id="studyDueSummary">0 due today</span>
+        </div>
+
+        <!-- Flashcards View -->
+        <div id="studyCardsPane" class="study-pane">
+          <div class="deck-controls-bar" id="deckControlsBar">
+            <span class="deck-progress" id="studyDeckProgress">Card 0 / 0</span>
+            <div class="deck-mini-actions">
+              <button type="button" id="btnShuffleCards" class="btn-chip-compact">🔀 Shuffle</button>
+              <button type="button" id="btnAddManualCard" class="btn-chip-compact">+ Card</button>
+              <button type="button" id="btnEditCard" class="btn-chip-compact">✏️ Edit</button>
+              <button type="button" id="btnDeleteCard" class="btn-chip-compact danger-text">🗑️</button>
+            </div>
+          </div>
+
+          <div class="flashcard-stage" id="flashcardStage">
+            <button type="button" class="flashcard-box" id="flashcardBox" aria-label="Flip flashcard">
+              <div class="flashcard-face-label" id="flashcardFaceLabel">QUESTION • TAP TO FLIP</div>
+              <div class="flashcard-content" id="flashcardContent">No flashcards yet.</div>
+              <div class="flashcard-meta" id="flashcardSourceMeta"></div>
+            </button>
+          </div>
+
+          <div class="flashcard-nav-row" id="flashcardNavRow">
+            <button type="button" id="btnPrevCard" class="btn-secondary">← Prev</button>
+            <button type="button" id="btnFlipCard" class="btn-primary">Flip Card</button>
+            <button type="button" id="btnNextCard" class="btn-secondary">Next →</button>
+          </div>
+
+          <div class="sm2-rating-row" id="sm2RatingRow">
+            <button type="button" class="sm2-btn sm2-again" data-rating="again">
+              <span class="sm2-title">Again</span>
+              <span class="sm2-sub" id="sm2PreviewAgain">1m</span>
+            </button>
+            <button type="button" class="sm2-btn sm2-hard" data-rating="hard">
+              <span class="sm2-title">Hard</span>
+              <span class="sm2-sub" id="sm2PreviewHard">1d</span>
+            </button>
+            <button type="button" class="sm2-btn sm2-good" data-rating="good">
+              <span class="sm2-title">Good</span>
+              <span class="sm2-sub" id="sm2PreviewGood">1d</span>
+            </button>
+            <button type="button" class="sm2-btn sm2-easy" data-rating="easy">
+              <span class="sm2-title">Easy</span>
+              <span class="sm2-sub" id="sm2PreviewEasy">4d</span>
+            </button>
+          </div>
+
+          <div class="empty-state hidden" id="studyEmptyCards">
+            <div class="empty-icon" aria-hidden="true">🃏</div>
+            <h2>No Flashcards Ready</h2>
+            <p>Pick a note above and tap <strong>Make Cards</strong> to generate flashcards automatically, or add your own card.</p>
+            <div class="empty-actions">
+              <button type="button" id="btnEmptyGenCards" class="btn-primary">✨ Generate Cards</button>
+              <button type="button" id="btnEmptyAddCard" class="btn-secondary">+ Add Card</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quiz / MCQ View -->
+        <div id="studyQuizPane" class="study-pane hidden">
+          <div class="quiz-header-bar">
+            <span class="deck-progress" id="quizScoreText">Pick a note and generate a practice quiz</span>
+            <div class="deck-mini-actions">
+              <button type="button" id="btnRetryWrong" class="btn-chip-compact hidden">🔁 Retry Wrong</button>
+              <button type="button" id="btnNewQuizSet" class="btn-chip-compact">✨ New Quiz</button>
+            </div>
+          </div>
+          <div id="quizContainer" class="quiz-container"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: GRAPH MAP -->
+      <section
+        id="panelMap"
+        class="tab-panel map-panel"
+        role="tabpanel"
+        aria-labelledby="tabMap"
+        hidden
+      >
+        <div class="map-toolbar">
+          <div class="map-filter-wrap">
+            <label for="mapTagFilter" class="sr-only">Filter graph by tag</label>
+            <select id="mapTagFilter" class="sort-select" aria-label="Filter graph by tag">
+              <option value="all">All Tags &amp; Links</option>
+            </select>
+          </div>
+          <div class="map-legend">
+            <span class="legend-item"><span class="legend-line solid"></span> [[Wiki-Link]]</span>
+            <span class="legend-item"><span class="legend-line dashed"></span> #Tag</span>
+          </div>
+          <button type="button" id="btnMapReset" class="btn-chip-compact">Reset View</button>
+        </div>
+
+        <div class="map-canvas-wrap" id="mapCanvasWrap">
+          <canvas id="graphCanvas"></canvas>
+        </div>
+
+        <div class="map-node-preview hidden" id="mapNodePreview">
+          <div class="map-preview-head">
+            <div>
+              <h3 id="mapPreviewTitle">Note Title</h3>
+              <p id="mapPreviewMeta" class="map-preview-meta"></p>
+            </div>
+            <button type="button" id="btnCloseMapPreview" class="icon-btn" aria-label="Close preview">×</button>
+          </div>
+          <div class="map-preview-actions">
+            <button type="button" id="btnMapOpenNote" class="btn-primary">Open</button>
+            <button type="button" id="btnMapReadNote" class="btn-secondary">🔊 Read</button>
+            <button type="button" id="btnMapChatNote" class="btn-secondary">💬 Chat Source</button>
+            <button type="button" id="btnMapStudyNote" class="btn-secondary">🎓 Study</button>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
-  <!-- Note Editor Modal -->
+  <!-- Note Editor Modal (Templates, Colors, Wiki-Links, Backlinks, Split-View, Print/AI tools) -->
   <div class="modal-backdrop hidden" id="noteModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="noteModalTitle">
-    <div class="modal-card modal-lg">
+    <div class="modal-card modal-xl">
       <div class="modal-header">
         <h2 id="noteModalTitle">New Note</h2>
-        <button type="button" class="icon-btn" id="btnCloseNoteModal" aria-label="Close note editor">×</button>
+        <div class="modal-header-actions">
+          <button type="button" id="btnToggleTemplates" class="btn-chip-compact" title="Choose a note template">Templates</button>
+          <button type="button" class="icon-btn" id="btnCloseNoteModal" aria-label="Close note editor">×</button>
+        </div>
       </div>
       <form id="noteEditorForm" class="modal-body">
         <input type="hidden" id="editNoteId" />
-        <div class="form-group">
-          <label for="noteTitleInput">Title</label>
-          <input type="text" id="noteTitleInput" class="form-control" placeholder="Note title (auto-generated if empty)" maxlength="120" />
-        </div>
+
+        <div class="templates-strip hidden" id="noteTemplatesRow" aria-label="Note templates"></div>
 
         <div class="form-row">
+          <div class="form-group">
+            <label for="noteTitleInput">Title</label>
+            <input type="text" id="noteTitleInput" class="form-control" placeholder="Note title (auto-generated if empty)" maxlength="120" />
+          </div>
+          <div class="form-group">
+            <label>Color Label</label>
+            <div class="color-swatches" id="noteColorSwatches" role="group" aria-label="Note color label"></div>
+          </div>
+        </div>
+
+        <div class="form-row form-row-3">
           <div class="form-group">
             <label for="noteCategorySelect">Category</label>
             <select id="noteCategorySelect" class="form-control">
@@ -402,25 +636,67 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="noteTagsInput">Tags (comma or # separated)</label>
-            <input type="text" id="noteTagsInput" class="form-control" placeholder="e.g. meeting, urgent, हिंदी" />
+            <label for="noteStatusSelect">Study Status</label>
+            <select id="noteStatusSelect" class="form-control">
+              <option value="to-study">To Study</option>
+              <option value="studying">Studying</option>
+              <option value="mastered">Mastered</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="noteTagsInput">Tags (comma or #)</label>
+            <input type="text" id="noteTagsInput" class="form-control" placeholder="e.g. exam, हिंदी" />
           </div>
         </div>
 
-        <div class="form-group">
-          <div class="label-row">
-            <label for="noteBodyInput">Content</label>
-            <button type="button" id="btnFormatInModal" class="btn-chip-compact" title="Convert rough text into structured bullet points">
-              ✨ Structure Rough Text
-            </button>
+        <div class="editor-toolbar">
+          <button type="button" id="btnFormatInModal" class="btn-chip-compact" title="Convert rough text into structured bullet points">✨ Structure</button>
+          <button type="button" id="btnInsertWikiLink" class="btn-chip-compact" title="Insert [[Wiki-Link]] to another note">[[ Link Note ]]</button>
+          <button type="button" id="btnToggleSplitView" class="btn-chip-compact" title="Compare note side-by-side with source or another note">Split Reference</button>
+          <button type="button" id="btnToggleNoteTools" class="btn-chip-compact" aria-expanded="false" aria-controls="noteToolsDrawer">AI &amp; Study ▾</button>
+        </div>
+
+        <div class="wiki-picker-row hidden" id="wikiPickerRow">
+          <label for="wikiLinkSelect" class="sr-only">Choose note to link</label>
+          <select id="wikiLinkSelect" class="form-control">
+            <option value="">Select a note to insert [[Title]]...</option>
+          </select>
+          <button type="button" id="btnInsertSelectedLink" class="btn-secondary">Insert</button>
+        </div>
+
+        <div class="note-tools-drawer hidden" id="noteToolsDrawer">
+          <button type="button" id="btnModalChatSource" class="btn-chip-compact">💬 Chat with Note</button>
+          <button type="button" id="btnModalExplainSimply" class="btn-chip-compact">💡 Explain Simply</button>
+          <button type="button" id="btnModalPodcast" class="btn-chip-compact">🎙️ Podcast Recap</button>
+          <button type="button" id="btnModalMakeCards" class="btn-chip-compact">🃏 Flashcards</button>
+          <button type="button" id="btnModalMakeQuiz" class="btn-chip-compact">📝 Quiz</button>
+          <button type="button" id="btnModalPrintPdf" class="btn-chip-compact">🖨️ Print / PDF</button>
+        </div>
+
+        <div class="editor-workspace" id="editorWorkspace">
+          <div class="form-group editor-main-pane">
+            <label for="noteBodyInput">Content (supports <code>[[Note Title]]</code> links)</label>
+            <textarea
+              id="noteBodyInput"
+              class="form-control textarea-lg"
+              rows="7"
+              placeholder="Write your note, paste rough text to structure, or link notes with [[Title]]..."
+              required
+            ></textarea>
           </div>
-          <textarea
-            id="noteBodyInput"
-            class="form-control textarea-lg"
-            rows="7"
-            placeholder="Write your note or paste rough text to structure..."
-            required
-          ></textarea>
+
+          <div class="split-reference-pane hidden" id="splitReferencePane">
+            <div class="split-ref-header">
+              <label for="splitRefSelect">Reference Source:</label>
+              <select id="splitRefSelect" class="sort-select"></select>
+            </div>
+            <div id="splitRefContent" class="split-ref-content"></div>
+          </div>
+        </div>
+
+        <div class="backlinks-section hidden" id="noteBacklinksSection">
+          <div class="backlinks-title">Linked From (Backlinks):</div>
+          <div class="backlinks-chips" id="noteBacklinksChips"></div>
         </div>
 
         <label class="checkbox-row">
@@ -515,6 +791,15 @@
           <p>Attach <code>.pdf</code>, <code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.json</code>, or <code>.html</code> files (up to 10 MB) and choose a style preset. Text files work 100% offline; add your own Gemini API key in <strong>AI Settings</strong> to unlock AI-powered study notes and PDF analysis. Your key stays strictly in your browser's <code>localStorage</code>.</p>
         </div>
         <div class="help-section">
+          <h3>Study, Synthesis, Podcast &amp; Graph Map</h3>
+          <ul>
+            <li><strong>Sources &amp; Citations:</strong> Tap <code>Sources</code> in Bot to ask grounded questions with citations or run <strong>Multi-Note Summary</strong>.</li>
+            <li><strong>Explain Simply &amp; Podcast:</strong> One-tap ELI5 explanation and 2-speaker <strong>Podcast Recap</strong> via Web Speech API.</li>
+            <li><strong>Study Tab:</strong> Generate <strong>SM-2 Flashcards</strong> (Again/Hard/Good/Easy) and 4-option <strong>Practice Quizzes</strong>.</li>
+            <li><strong>Views, Links &amp; Map:</strong> Use Templates, Color Labels, Cards/Table/Kanban views, <code>[[Wiki-Links]]</code> + Backlinks, Split-View, Print/PDF, and Backup/Restore JSON.</li>
+          </ul>
+        </div>
+        <div class="help-section">
           <h3>Audio Player & Offline Storage</h3>
           <p>Read-Aloud automatically selects <code>hi-IN</code> for Devanagari Hindi text and <code>en-US</code>/<code>en-IN</code> otherwise. All notes and settings stay offline in your browser's <code>localStorage</code>.</p>
         </div>
@@ -601,9 +886,93 @@
     </div>
   </div>
 
+  <!-- Active Sources Picker Modal -->
+  <div class="modal-backdrop hidden" id="sourcesModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="sourcesModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h2 id="sourcesModalTitle">📚 Active Chat Sources</h2>
+        <button type="button" class="icon-btn" id="btnCloseSourcesModal" aria-label="Close sources selector">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="export-hint">Select notes to ask strictly grounded questions with inline citations, generate a Multi-Note Summary, or play an Audio Podcast Recap.</p>
+        <div class="sources-quick-actions">
+          <button type="button" id="btnSourcesSelectAll" class="btn-chip-compact">Select All</button>
+          <button type="button" id="btnSourcesClearAll" class="btn-chip-compact">Clear All</button>
+        </div>
+        <div id="sourcesChecklist" class="sources-checklist"></div>
+      </div>
+      <div class="modal-footer">
+        <div class="modal-footer-left">
+          <button type="button" id="btnSourcesSynthesize" class="btn-secondary">✨ Multi-Note Summary</button>
+          <button type="button" id="btnSourcesPodcast" class="btn-secondary">🎙️ Podcast Recap</button>
+        </div>
+        <div class="modal-footer-right">
+          <button type="button" id="btnSourcesDone" class="btn-primary">Use Selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Audio Overview / Podcast Recap Modal -->
+  <div class="modal-backdrop hidden" id="podcastModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="podcastModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h2 id="podcastModalTitle">🎙️ Audio Overview (Podcast Recap)</h2>
+        <button type="button" class="icon-btn" id="btnClosePodcastModal" aria-label="Close podcast recap">×</button>
+      </div>
+      <div class="modal-body">
+        <div id="podcastTtsNotice" class="tts-fallback hidden" role="status">
+          Speech playback (<code>speechSynthesis</code>) is unavailable in this browser/WebView. You can read or save the full 2-speaker script below.
+        </div>
+        <div class="podcast-player-bar">
+          <button type="button" id="btnPodcastPlayPause" class="btn-primary">▶ Play Podcast</button>
+          <button type="button" id="btnPodcastStop" class="btn-secondary" disabled>⏹ Stop</button>
+          <span id="podcastStatusText" class="audio-progress">Ready</span>
+        </div>
+        <div id="podcastTranscript" class="podcast-transcript"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnPodcastSaveNote" class="btn-secondary">💾 Save Script as Note</button>
+        <button type="button" id="btnPodcastCloseFooter" class="btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Flashcard Create / Edit Modal -->
+  <div class="modal-backdrop hidden" id="cardEditModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="cardEditModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="cardEditModalTitle">Flashcard</h2>
+        <button type="button" class="icon-btn" id="btnCloseCardModal" aria-label="Close flashcard editor">×</button>
+      </div>
+      <form id="cardEditForm" class="modal-body">
+        <input type="hidden" id="editCardId" />
+        <div class="form-group">
+          <label for="cardFrontInput">Front (Question / Prompt)</label>
+          <textarea id="cardFrontInput" class="form-control" rows="3" required></textarea>
+        </div>
+        <div class="form-group">
+          <label for="cardBackInput">Back (Answer)</label>
+          <textarea id="cardBackInput" class="form-control" rows="4" required></textarea>
+        </div>
+        <div class="modal-footer modal-footer-end">
+          <button type="button" id="btnCancelCardModal" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">Save Card</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Printable PDF Sheet (shown only during @media print) -->
+  <section id="printArea" class="print-area" aria-hidden="true"></section>
+
   <!-- Toast Stack -->
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
+  <script src="templates.js" defer></script>
+  <script src="study.js" defer></script>
+  <script src="graph.js" defer></script>
+  <script src="features.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
